@@ -24,7 +24,7 @@ assert (
     and sys.version_info.releaselevel == "final"
     and not sysconfig.get_config_var("Py_GIL_DISABLED")
 ), sys.version
-assert diagnostic.__version__ == "0.3.0.dev0"
+assert diagnostic.__version__ == "0.3.0"
 manifest = json.loads(Path("artifacts/canonical/manifest.json").read_text())
 assert manifest["source_revision"] == os.environ["GITHUB_SHA"]
 for name, digest in manifest["archives"].items():
@@ -55,7 +55,7 @@ with sync_playwright() as runtime:
         browser.close()
 required = json.loads(Path(".github/qualification/python315-browser-cases.json").read_text())
 expected = set(required["required_cases"])
-assert len(expected) == 127
+assert len(expected) == 130
 assert len(sys.argv) == 2
 pdf_paths = [
     "tests/test_contract/test_pdf_collection_lifecycle.py",
@@ -109,7 +109,7 @@ code = pytest.main(
 if code:
     raise SystemExit(code)
 cases = list(ET.parse(report).iter("testcase"))
-assert len(cases) == 238
+assert len(cases) == 241
 actual = {c.get("classname").replace(".", "/") + ".py::" + c.get("name"): c for c in cases}
 assert expected <= actual.keys(), sorted(expected - actual.keys())
 for name in expected:
@@ -136,4 +136,4 @@ for case in pdf_cases:
             assert "POSIX" in message, (case.get("name"), message)
         else:
             assert "Windows" in message, (case.get("name"), message)
-print("Qualified all127 required report cases and complete111-case PDF/browser modules", mode)
+print("Qualified 130 required report cases and 111 PDF/browser cases", mode)

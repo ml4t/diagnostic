@@ -21,7 +21,7 @@ for name, digest in manifest["archives"].items():
     assert hashlib.sha256((root / "dist" / name).read_bytes()).hexdigest() == digest
 package = Path(diagnostic.__file__).resolve()
 assert not package.is_relative_to(Path.cwd())
-assert diagnostic.__version__ == "0.3.0.dev0"
+assert diagnostic.__version__ == "0.3.0"
 assert sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == "final"
 assert not sysconfig.get_config_var("Py_GIL_DISABLED")
 assert all(

@@ -1,7 +1,7 @@
 {
   "reference_revision": "f7859c9ea9be5c4028728795c7bc592cc9b79958",
   "reference_job": "https://github.com/ml4t/diagnostic/actions/runs/40381560815/job/121779428892",
-  "scope": "Actual report-browser cases excluded by unavailable Chrome in the reference macOS and Windows native/installed suites. Every listed case must execute and pass; the supplement also runs all PDF lifecycle modules.",
+  "scope": "Required real-browser report cases, including the lesson trade and cost charts. Every listed case must execute and pass. The supplement also runs all PDF lifecycle modules.",
   "required_cases": [
     "tests/test_compat/test_pyfolio_capacity_sheet.py::test_complete_capacity_report_renders_readable_tables_and_actual_curve_offline[1280]",
     "tests/test_compat/test_pyfolio_capacity_sheet.py::test_complete_capacity_report_renders_readable_tables_and_actual_curve_offline[375]",
@@ -15,6 +15,8 @@
     "tests/test_evaluation/test_portfolio_holdings_report.py::test_real_export_uses_true_viewport_and_readable_leaf_text_for_returns_and_holdings[True-375]",
     "tests/test_evaluation/test_returns_normal_fit.py::test_actual_html_displays_fit_reason_without_clipping_or_shrinking_notes[1280]",
     "tests/test_evaluation/test_returns_normal_fit.py::test_actual_html_displays_fit_reason_without_clipping_or_shrinking_notes[375]",
+    "tests/test_integration/test_cost_sensitivity_panel.py::test_cost_panel_axis_starts_at_zero_and_fits_its_column[1400]",
+    "tests/test_integration/test_cost_sensitivity_panel.py::test_cost_panel_axis_starts_at_zero_and_fits_its_column[390]",
     "tests/test_integration/test_report_disclosure_marker.py::test_actual_report_disclosure_renders_triangle_and_opens_real_rebalance_rows[1280]",
     "tests/test_integration/test_report_disclosure_marker.py::test_actual_report_disclosure_renders_triangle_and_opens_real_rebalance_rows[375]",
     "tests/test_signal/test_aligned_events.py::test_real_aligned_event_report_browser_preserves_data_and_readable_labels[1200]",
@@ -129,6 +131,7 @@
     "tests/test_visualization/test_pyfolio_positions_browser.py::test_whole_positions_report_keeps_actual_panels_readable_without_leaking_hidden_ids[simple-False-1280]",
     "tests/test_visualization/test_pyfolio_positions_browser.py::test_whole_positions_report_keeps_actual_panels_readable_without_leaking_hidden_ids[simple-False-375]",
     "tests/test_visualization/test_pyfolio_returns_browser.py::test_whole_returns_report_keeps_actual_values_readable_and_errors_absent[1280]",
-    "tests/test_visualization/test_pyfolio_returns_browser.py::test_whole_returns_report_keeps_actual_values_readable_and_errors_absent[375]"
+    "tests/test_visualization/test_pyfolio_returns_browser.py::test_whole_returns_report_keeps_actual_values_readable_and_errors_absent[375]",
+    "tests/test_visualization/test_trade_chart_text_layout.py::test_trade_chart_text_does_not_collide_or_clip"
   ]
 }

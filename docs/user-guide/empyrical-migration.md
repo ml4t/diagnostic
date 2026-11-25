@@ -120,12 +120,12 @@ assert calmar.shape == (2,)
 print("Empyrical scalar adapters: columnwise counts, periodic rates and labels checked")
 ```
 
-Build the 0.3.0.dev0 wheel from this checkout with `uv build --out-dir dist/empyrical-adapters`.
+Build the 0.3.0 wheel from this checkout with `uv build --out-dir dist/empyrical-adapters`.
 Run all seven routes and print the actual package versions from that wheel:
 
 ```bash
 uv run --no-project --isolated --python 3.15 \
-  --with dist/empyrical-adapters/ml4t_diagnostic-0.3.0.dev0-py3-none-any.whl \
+  --with dist/empyrical-adapters/ml4t_diagnostic-0.3.0-py3-none-any.whl \
   python -I examples/legacy_migration_comparison.py --task empyrical-native
 ```
 
