@@ -4,6 +4,8 @@ import ctypes
 import json
 import os
 import struct
+import subprocess
+import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -175,6 +177,61 @@ def _last_syscall(thread):
     return result
 
 
+def _inspect_pipe_handle(pid, created, value):
+    import _winapi
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    source = _winapi.OpenProcess(0x0040, False, pid)  # PROCESS_DUP_HANDLE
+    try:
+        if psutil.Process(pid).create_time() != created:
+            raise ValueError("Observed process identity changed")
+        handle = _winapi.DuplicateHandle(
+            source, value, _winapi.GetCurrentProcess(), 0, False, _winapi.DUPLICATE_SAME_ACCESS
+        )
+    finally:
+        _winapi.CloseHandle(source)
+    try:
+        api.GetFileType.argtypes = [wintypes.HANDLE]
+        api.GetFileType.restype = wintypes.DWORD
+        ctypes.set_last_error(0)
+        kind = api.GetFileType(handle)
+        result = {"file_type": kind}
+        if not kind:
+            result["file_type_error"] = ctypes.get_last_error()
+        if kind == 3:  # FILE_TYPE_PIPE
+            for field, query in (
+                ("server_pid", api.GetNamedPipeServerProcessId),
+                ("client_pid", api.GetNamedPipeClientProcessId),
+            ):
+                query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
+                query.restype = wintypes.BOOL
+                endpoint = wintypes.ULONG()
+                if query(handle, ctypes.byref(endpoint)):
+                    result[field] = endpoint.value
+                else:
+                    result[field + "_error"] = ctypes.get_last_error()
+        return result
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def _bounded_handle_observation(pid, created, value):
+    # A blocked pipe query must not retain a duplicate in the renderer supervisor.
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", __file__, str(pid), str(created), str(value)],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=True,
+        )
+        return json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        return {"timeout_seconds": 2}
+    except (ValueError, subprocess.SubprocessError) as error:
+        return {"observer_error": str(error)}
+
+
 def install_worker(observed):
     if os.environ.get("ML4T_PDF_NATIVE_HANDLE_TRACE") == "1":
         import _winapi
@@ -312,6 +369,26 @@ def install_parent(module, observed):
                         debug_status = {"open_error": ctypes.get_last_error()}
                     try:
                         pending = _pending_io(pid, inspect_native=True)
+                        if os.environ.get("ML4T_PDF_NATIVE_HANDLE_TRACE") == "1":
+                            created = psutil.Process(pid).create_time()
+                            observations = {}
+                            for thread in pending:
+                                call = thread.get("last_syscall", {})
+                                value = call.get("first_argument")
+                                if (
+                                    thread.get("io_pending")
+                                    and value
+                                    and call.get("status") == 0
+                                    and (
+                                        set(call["matching_exports"])
+                                        & {"NtFlushBuffersFile", "NtWriteFile", "NtReadFile"}
+                                    )
+                                ):
+                                    if value not in observations:
+                                        observations[value] = _bounded_handle_observation(
+                                            pid, created, value
+                                        )
+                                    call["handle_at_observation"] = observations[value]
                     except Exception as error:
                         pending = {"query_error": repr(error)}
                     _record(
@@ -350,3 +427,11 @@ def instrument(code):
         "['install_parent'](_pdf_process,observed)\n"
     )
     return code.replace(anchor, setup + anchor)
+
+
+if __name__ == "__main__":
+    try:
+        observation = _inspect_pipe_handle(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]))
+    except OSError as error:
+        observation = {"winerror": error.winerror, "error": str(error)}
+    print(json.dumps(observation))

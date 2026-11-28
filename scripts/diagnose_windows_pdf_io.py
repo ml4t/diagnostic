@@ -40,8 +40,15 @@ assert os.read(0,1)==b'x'
             assert time.monotonic() < deadline, rows
             time.sleep(0.01)
         call = selected[0]["last_syscall"]
-        result = {"identity": identity, "threads": rows}
+        import psutil
+
+        created = psutil.Process(process.pid).create_time()
+        handle = trace["_bounded_handle_observation"](process.pid, created, identity["handle"])
+        invalid = trace["_bounded_handle_observation"](process.pid, created, 0)
+        result = {"identity": identity, "threads": rows, "pipe": handle, "invalid": invalid}
         (output / "observer-validation.json").write_text(json.dumps(result, indent=2) + "\n")
+        assert handle.get("file_type") == 3, result
+        assert invalid.get("winerror") == 6, result
         assert call["status"] == 0, result
         assert call["first_argument"] == identity["handle"], result
         assert call["matching_exports"] == ["NtReadFile"], result
@@ -87,7 +94,8 @@ def focused_kernel_trace(output: Path) -> None:
     assert corpus[22].endswith(
         "::test_real_early_pipe_closure_is_still_rejected_when_owned_cleanup_succeeds"
     )
-    nodes = corpus[:25] + [corpus[24]] * 5
+    assert corpus[6].endswith("[close_command_hang_slow_shutdown-0]")
+    nodes = corpus[:25]
     commands = []
 
     def record(command: list[str], timeout: int = 60) -> None:
@@ -128,7 +136,7 @@ def focused_kernel_trace(output: Path) -> None:
                         "source_revision": os.environ.get("GITHUB_SHA"),
                         "python": sys.version,
                         "results": results,
-                        "scope": "Diagnostic observation only; stop on first failure. Preserve the failed job original prefix25cases, then5additional case25attempts on each fresh host; passing attempts do not clear retained main failure or qualify a runtime repair.",
+                        "scope": "Diagnostic observation only; stop on first failure. Preserve the original prefix through cases 7 and 25 on one host. A successful prefix leaves the earlier failures open.",
                     },
                     indent=2,
                 )
@@ -171,9 +179,9 @@ def focused_kernel_trace(output: Path) -> None:
             ],
             timeout=120,
         )
-    assert results and all(check["passed"] for check in results), (
-        "Native failure retained with kernel trace"
-    )
+    assert results and all(
+        check["passed"] for check in results
+    ), "Native failure retained with kernel trace"
 
 
 if __name__ == "__main__":
