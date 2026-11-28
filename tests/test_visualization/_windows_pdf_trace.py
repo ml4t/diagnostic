@@ -75,7 +75,7 @@ def _record(path, event, pids, **extra):
         stream.write(json.dumps(row) + "\n")
 
 
-def _pending_io(pid):
+def _pending_io(pid, *, inspect_native=False):
     api = ctypes.WinDLL("kernel32", use_last_error=True)
     api.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     api.OpenThread.restype = wintypes.HANDLE
@@ -84,7 +84,7 @@ def _pending_io(pid):
     api.CloseHandle.argtypes = [wintypes.HANDLE]
     rows = []
     for thread in _threads({pid}).get(pid, []):
-        access = 0x0848 if os.environ.get("ML4T_PDF_NATIVE_HANDLE_TRACE") == "1" else 0x0040
+        access = 0x0848 if inspect_native else 0x0040
         handle = api.OpenThread(access, False, thread["tid"])
         row = dict(thread)
         if not handle:
@@ -96,7 +96,7 @@ def _pending_io(pid):
                     row["io_pending"] = bool(pending.value)
                 else:
                     row["query_error"] = ctypes.get_last_error()
-                if os.environ.get("ML4T_PDF_NATIVE_HANDLE_TRACE") == "1":
+                if inspect_native:
                     row["last_syscall"] = _last_syscall(handle)
                     description = wintypes.LPWSTR()
                     api.GetThreadDescription.argtypes = [
@@ -259,7 +259,10 @@ def install_parent(module, observed):
                     launch = json.loads(observed.with_suffix(".native-handles.json").read_text())
                     if pid == launch["browser_pid"]:
                         _record(
-                            path, "before_browser_termination", [pid], thread_io=_pending_io(pid)
+                            path,
+                            "before_browser_termination",
+                            [pid],
+                            thread_io=_pending_io(pid, inspect_native=True),
                         )
                 except Exception as error:
                     _record(
@@ -279,7 +282,7 @@ def install_parent(module, observed):
                             "before_browser_job_termination",
                             [pid],
                             worker_exited=worker_exited,
-                            thread_io=_pending_io(pid),
+                            thread_io=_pending_io(pid, inspect_native=True),
                             launch=launch,
                         )
                     except Exception as error:
@@ -308,7 +311,7 @@ def install_parent(module, observed):
                     else:
                         debug_status = {"open_error": ctypes.get_last_error()}
                     try:
-                        pending = _pending_io(pid)
+                        pending = _pending_io(pid, inspect_native=True)
                     except Exception as error:
                         pending = {"query_error": repr(error)}
                     _record(

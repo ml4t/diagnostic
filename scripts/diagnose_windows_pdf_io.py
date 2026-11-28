@@ -33,7 +33,7 @@ assert os.read(0,1)==b'x'
             time.sleep(0.01)
         identity = json.loads(ready.read_text())
         while True:
-            rows = trace["_pending_io"](identity["pid"])
+            rows = trace["_pending_io"](identity["pid"], inspect_native=True)
             selected = [row for row in rows if row["tid"] == identity["thread"]]
             if selected and selected[0].get("io_pending"):
                 break
