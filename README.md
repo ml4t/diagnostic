@@ -1,6 +1,6 @@
 # ml4t-diagnostic
 
-[![Python 3.12-3.14](https://img.shields.io/badge/python-3.12--3.14-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.12-3.15](https://img.shields.io/badge/python-3.12--3.15-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/pypi/v/ml4t-diagnostic)](https://pypi.org/project/ml4t-diagnostic/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -23,17 +23,14 @@ external service or special hardware requirement.
 
 ## Installation and Support
 
-The supported Python versions are 3.12, 3.13, and 3.14 on Linux, macOS, and
+Diagnostic 0.3 supports Python 3.12 through 3.15 on Linux, macOS, and
 Windows.
 
 ```bash
 uv add ml4t-diagnostic
 ```
 
-Python 3.15 support is pending complete native and installed-package
-qualification. Focused core source checks have passed on all three operating
-systems. Progress is tracked in
-[issue #45](https://github.com/ml4t/diagnostic/issues/45).
+On Python 3.15, the acquisition extras require ml4t-data 0.4.0 or later.
 
 ## Quick Start
 
