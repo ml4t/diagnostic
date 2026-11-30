@@ -397,8 +397,9 @@ def ras_sharpe_adjustment(
     **Derivation**:
     1. Data snooping: 2R̂ (standard Rademacher bound)
     2. Sub-Gaussian error: For σ²-sub-Gaussian X, P(X > t) ≤ exp(-t²/2σ²).
-       Daily returns typically have σ ≈ 1 when standardized.
-       Factor 3 provides conservatism for heavier tails.
+       The penalty uses a unit sub-Gaussian scale. Dividing by a positive
+       sample standard deviation puts the inputs in per-period Sharpe units.
+       That scaling alone does not establish the population tail assumption.
     3. Union bound: P(∃n: |X̂ₙ - Xₙ| > t) ≤ N × single-strategy bound.
        Contributes √(2 log(2N/δ)/T) term.
 
