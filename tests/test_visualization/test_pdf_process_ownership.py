@@ -1067,7 +1067,6 @@ def test_real_pdf_cleanup_owns_browser_without_hiding_render_failures(
 def test_browser_pipe_shutdown_does_not_change_a_pending_inherited_read(tmp_path):
     import ctypes
     import runpy
-    import threading
     import time
     import types
     from ctypes import wintypes
@@ -1143,8 +1142,7 @@ print(json.dumps(result),flush=True)
             text=True,
         )
         thread_handle = None
-        closer = None
-        errors = []
+        release = None
         try:
             deadline = time.monotonic() + 5
             while not ready.exists() and time.monotonic() < deadline:
@@ -1173,23 +1171,28 @@ print(json.dumps(result),flush=True)
             assert call["first_argument"] == int(inherited_read)
             channel.open()
 
-            def close_actual_channel():
-                try:
-                    channel.close()
-                except BaseException as error:
-                    errors.append(repr(error))
-
-            closer = threading.Thread(target=close_actual_channel, daemon=True)
-            closer.start()
-            closer.join(timeout=1)
-            blocked = closer.is_alive()
-            if blocked:
-                if not api.GetThreadIOPendingFlag(thread_handle, ctypes.byref(pending)):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                assert pending.value, "Shutdown delay was not the real pending peer read"
-                os.write(channel._write_to_browser, b"x")
-            closer.join(timeout=5)
-            assert not closer.is_alive() and not errors, errors
+            # The restored vendor call may block inside os.set_blocking. Release the
+            # verified read from a separate interpreter with its own copy of the writer.
+            release = subprocess.Popen(
+                [
+                    sys._base_executable,
+                    "-I",
+                    str(Path(__file__).with_name("_release_pipe_read.py")),
+                    str(tid),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=channel._write_to_browser,
+                stderr=subprocess.PIPE,
+            )
+            assert release.stdin is not None and release.stderr is not None
+            assert release.stderr.readline().rstrip() == b"ready"
+            release.stdin.write(b"s")
+            release.stdin.flush()
+            channel.close()
+            release.stdin.close()
+            status = release.wait(timeout=5)
+            assert status in (0, 1), release.stderr.read()
+            blocked = status == 1
             output, stderr = peer.communicate(timeout=5)
             assert peer.returncode == 0, stderr
             result = {
@@ -1205,8 +1208,12 @@ print(json.dumps(result),flush=True)
             if peer.poll() is None:
                 peer.kill()
             peer.wait(timeout=5)
-            if closer is not None:
-                closer.join(timeout=5)
+            if release is not None:
+                if release.poll() is None:
+                    release.kill()
+                release.wait(timeout=5)
+                release.stderr.close()
+                release.stdin.close()
             if thread_handle:
                 api.CloseHandle(thread_handle)
             channel.close()
