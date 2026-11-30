@@ -92,7 +92,10 @@ def rademacher_complexity(
     ----------
     X : ndarray of shape (T, N)
         Performance matrix: T time periods × N strategies.
-        Typically contains period-by-period ICs or returns.
+        Typically contains period-by-period ICs or returns. For the RAS Sharpe
+        bound, divide each column by its standard deviation first, so the
+        complexity is in the same units as the per-period Sharpe ratio
+        passed to `ras_sharpe_adjustment`.
     n_simulations : int, default=10000
         Monte Carlo samples. Higher = more accurate but slower.
         Accuracy depends on the data; no relative-error guarantee is supplied.
@@ -368,7 +371,10 @@ def ras_sharpe_adjustment(
     Parameters
     ----------
     observed_sharpe : ndarray of shape (N,)
-        Observed (annualized) Sharpe ratios for N strategies.
+        Observed per-period (not annualized) Sharpe ratios for N strategies:
+        the column means of returns divided by their standard deviations.
+        The penalties are per-period quantities; annualize the returned
+        bound afterwards by multiplying by √(periods per year).
     complexity : float
         Rademacher complexity R̂ from `rademacher_complexity()`.
     n_samples : int
@@ -405,11 +411,13 @@ def ras_sharpe_adjustment(
     --------
     >>> import numpy as np
     >>> returns = np.random.randn(252, 100) * 0.01  # 100 strategies, 1 year
-    >>> observed_sr = returns.mean(axis=0) / returns.std(axis=0) * np.sqrt(252)
-    >>> R_hat = rademacher_complexity(returns)
+    >>> standardized = returns / returns.std(axis=0, ddof=1)
+    >>> observed_sr = standardized.mean(axis=0)  # per-period Sharpe
+    >>> R_hat = rademacher_complexity(standardized)
     >>> result = ras_sharpe_adjustment(
     ...     observed_sr, R_hat, 252, 100, return_result=True
     ... )
+    >>> annualized_bound = result.adjusted_values * np.sqrt(252)
     >>> print(f"Significant: {result.n_significant}/100")
 
     References
