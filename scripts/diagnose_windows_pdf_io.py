@@ -15,7 +15,7 @@ def validate_observer(output: Path) -> None:
     trace = runpy.run_path("tests/test_visualization/_windows_pdf_trace.py")
     ready = output / "reader.json"
     program = """
-import _winapi,json,os,sys,threading
+import _winapi,json,os,sys,threading,time
 from pathlib import Path
 ready=Path(sys.argv[1])
 temporary=ready.with_suffix('.new')
@@ -23,6 +23,10 @@ temporary.write_text(json.dumps({
     'pid':os.getpid(),'thread':threading.get_native_id(),
     'handle':_winapi.GetStdHandle(-10)}))
 temporary.replace(ready)
+deadline=time.monotonic()+20
+while not ready.with_suffix('.go').exists():
+    assert time.monotonic()<deadline
+    time.sleep(.01)
 assert os.read(0,1)==b'x'
 """
     process = subprocess.Popen([sys.executable, "-c", program, str(ready)], stdin=subprocess.PIPE)
@@ -32,6 +36,12 @@ assert os.read(0,1)==b'x'
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.01)
         identity = json.loads(ready.read_text())
+        import psutil
+
+        created = psutil.Process(process.pid).create_time()
+        idle = trace["_bounded_handle_observation"](process.pid, created, identity["handle"])
+        ready.with_suffix(".go").touch()
+        deadline = time.monotonic() + 8
         while True:
             rows = trace["_pending_io"](identity["pid"], inspect_native=True)
             selected = [row for row in rows if row["tid"] == identity["thread"]]
@@ -40,14 +50,23 @@ assert os.read(0,1)==b'x'
             assert time.monotonic() < deadline, rows
             time.sleep(0.01)
         call = selected[0]["last_syscall"]
-        import psutil
-
-        created = psutil.Process(process.pid).create_time()
         handle = trace["_bounded_handle_observation"](process.pid, created, identity["handle"])
         invalid = trace["_bounded_handle_observation"](process.pid, created, 0)
-        result = {"identity": identity, "threads": rows, "pipe": handle, "invalid": invalid}
+        result = {
+            "identity": identity,
+            "threads": rows,
+            "idle_pipe": idle,
+            "pipe": handle,
+            "invalid": invalid,
+        }
         (output / "observer-validation.json").write_text(json.dumps(result, indent=2) + "\n")
-        assert handle.get("file_type") == 3, result
+        assert idle.get("file_type") == 3, result
+        # Same live reader and handle. A synchronous file query can wait behind its pending read.
+        assert handle.get("file_type") == 3 or (
+            handle.get("duplicated")
+            and handle.get("query") == "GetFileType"
+            and handle.get("timeout_seconds") == 2
+        ), result
         assert invalid.get("winerror") == 6, result
         assert call["status"] == 0, result
         assert call["first_argument"] == identity["handle"], result
@@ -179,9 +198,9 @@ def focused_kernel_trace(output: Path) -> None:
             ],
             timeout=120,
         )
-    assert results and all(
-        check["passed"] for check in results
-    ), "Native failure retained with kernel trace"
+    assert results and all(check["passed"] for check in results), (
+        "Native failure retained with kernel trace"
+    )
 
 
 if __name__ == "__main__":

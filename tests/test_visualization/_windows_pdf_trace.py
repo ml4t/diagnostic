@@ -6,6 +6,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -177,7 +178,7 @@ def _last_syscall(thread):
     return result
 
 
-def _inspect_pipe_handle(pid, created, value):
+def _inspect_pipe_handle(pid, created, value, checkpoint):
     import _winapi
 
     api = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -194,6 +195,7 @@ def _inspect_pipe_handle(pid, created, value):
         api.GetFileType.argtypes = [wintypes.HANDLE]
         api.GetFileType.restype = wintypes.DWORD
         ctypes.set_last_error(0)
+        checkpoint({"duplicated": True, "query": "GetFileType"})
         kind = api.GetFileType(handle)
         result = {"file_type": kind}
         if not kind:
@@ -205,6 +207,7 @@ def _inspect_pipe_handle(pid, created, value):
             ):
                 query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
                 query.restype = wintypes.BOOL
+                checkpoint({**result, "query": field})
                 endpoint = wintypes.ULONG()
                 if query(handle, ctypes.byref(endpoint)):
                     result[field] = endpoint.value
@@ -217,19 +220,22 @@ def _inspect_pipe_handle(pid, created, value):
 
 def _bounded_handle_observation(pid, created, value):
     # A blocked pipe query must not retain a duplicate in the renderer supervisor.
-    try:
-        result = subprocess.run(
-            [sys.executable, "-I", __file__, str(pid), str(created), str(value)],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=True,
-        )
-        return json.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        return {"timeout_seconds": 2}
-    except (ValueError, subprocess.SubprocessError) as error:
-        return {"observer_error": str(error)}
+    with tempfile.TemporaryDirectory() as directory:
+        progress = Path(directory) / "progress.json"
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", __file__, str(pid), str(created), str(value), str(progress)],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=True,
+            )
+            return json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            partial = json.loads(progress.read_text()) if progress.exists() else {}
+            return {**partial, "timeout_seconds": 2}
+        except (ValueError, subprocess.SubprocessError) as error:
+            return {"observer_error": str(error)}
 
 
 def install_worker(observed):
@@ -430,8 +436,17 @@ def instrument(code):
 
 
 if __name__ == "__main__":
+
+    def checkpoint(values):
+        target = Path(sys.argv[4])
+        temporary = target.with_suffix(".new")
+        temporary.write_text(json.dumps(values))
+        temporary.replace(target)
+
     try:
-        observation = _inspect_pipe_handle(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]))
+        observation = _inspect_pipe_handle(
+            int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), checkpoint
+        )
     except OSError as error:
         observation = {"winerror": error.winerror, "error": str(error)}
     print(json.dumps(observation))
