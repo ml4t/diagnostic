@@ -25,8 +25,9 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.10.9"
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+      - uses: ./.github/actions/setup-supported-python
+        with:
+          version: ${{ matrix.python-version }}
       - name: Install OpenMP runtime on macOS
         if: runner.os == 'macOS'
         run: brew install libomp

@@ -104,7 +104,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.10.9"
-      - run: uv python install "${{ matrix.python }}"
+      - uses: ./.github/actions/setup-supported-python
+        with:
+          version: ${{ matrix.python }}
       - name: Build the actual failing-base and repaired packages
         shell: python
         run: |
@@ -134,7 +136,7 @@ jobs:
           import ml4t.diagnostic as diagnostic
           variant = sys.argv[1]
           revision = os.environ["PDF_FAILURE_BASE"] if variant == "base" else os.environ["GITHUB_SHA"]
-          assert version("ml4t-diagnostic") == diagnostic.__version__ and sys.version_info[:2] == tuple(map(int, os.environ["UV_PYTHON"].split(".")))
+          assert version("ml4t-diagnostic") == diagnostic.__version__ and sys.version_info[:2] == tuple(map(int, "${{ matrix.python }}".split(".")))
           package = Path(diagnostic.__file__).resolve().parents[2]
           assert not package.is_relative_to(Path.cwd())
           with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", revision, "src/ml4t/diagnostic"]))) as archive:
