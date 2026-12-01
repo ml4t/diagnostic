@@ -849,6 +849,9 @@ def _run_pdf_probe(code, arguments):
 
         helper = Path(__file__).with_name("_windows_pdf_trace.py")
         code = runpy.run_path(str(helper))["instrument"](code)
+    if sys.platform == "darwin" and (output_path := os.environ.get("ML4T_PDF_GROUP_TRACE")):
+        helper = Path(__file__).with_name("_posix_pdf_trace.py")
+        code = f"import runpy; runpy.run_path({str(helper)!r})['install']({output_path!r})\n" + code
     with (
         tempfile.TemporaryDirectory(prefix="ml4t-pdf-probe-") as directory,
         tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output,
