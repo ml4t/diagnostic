@@ -2226,11 +2226,6 @@ def test_renderer_preload_keeps_the_outer_render_budget_for_a_slow_valid_script(
 
 
 def test_previous_blank_page_cannot_mark_unloaded_renderer_scripts_as_ready(tmp_path, monkeypatch):
-    import threading
-    import time
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from pathlib import Path
-
     pytest.importorskip("kaleido")
     pypdf = pytest.importorskip("pypdf")
     import plotly
@@ -2239,74 +2234,80 @@ def test_previous_blank_page_cannot_mark_unloaded_renderer_scripts_as_ready(tmp_
 
     from ml4t.diagnostic.visualization import _pdf_process, export_figures_to_pdf
 
-    bundle = (Path(plotly.__file__).parent / "package_data/plotly.min.js").read_bytes()
-    bundle = b"setTimeout(function(){\n" + bundle + b"\n}, 750);"
-    requested = []
-
-    class DelayedBundle(BaseHTTPRequestHandler):
-        def do_GET(self):
-            requested.append(self.path)
-            time.sleep(1)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/javascript")
-            self.send_header("Content-Length", str(len(bundle)))
-            self.end_headers()
-            try:
-                self.wfile.write(bundle)
-            except BrokenPipeError:
-                pass
-
-        def log_message(self, *_args):
-            pass
-
+    bundle = Path(plotly.__file__).parent / "package_data/plotly.min.js"
+    delayed_bundle = tmp_path / "delayed-plotly.js"
+    delayed_bundle.write_bytes(
+        b"window.completeDiagnosticPlotlyLoad = function () {\n" + bundle.read_bytes() + b"\n};"
+    )
     marker = tmp_path / "actual-previous-load.json"
     patch = r"""
-import asyncio,json,choreographer
+import asyncio
+import json
 from pathlib import Path
-marker=Path(MARKER)
-original_command=choreographer.Tab.send_command
-first_navigation=True
-async def command(self,method,*args,**kwargs):
-    global first_navigation
-    if method=='Page.navigate' and first_navigation:
-        first_navigation=False
-        loaded=self.subscribe_once('Page.loadEventFired')
-        await original_command(self,'Page.navigate',params={'url':'data:text/html,<title>previous-document</title>'})
-        await asyncio.wait_for(loaded,10)
-        marker.write_text(json.dumps({'previous_document_load_delivered':True}))
-    return await original_command(self,method,*args,**kwargs)
-choreographer.Tab.send_command=command
-""".replace("MARKER", repr(str(marker)))
+
+import choreographer
+import kaleido
+
+marker = Path(MARKER)
+original_command = choreographer.Tab.send_command
+original_init = kaleido.Kaleido.__init__
+observed = {}
+
+def init(self, *args, **kwargs):
+    kwargs["plotlyjs"] = Path(DELAYED_BUNDLE).as_uri()
+    original_init(self, *args, **kwargs)
+
+async def command(self, method, *args, **kwargs):
+    if method == "Page.navigate" and not observed:
+        loaded = self.subscribe_once("Page.loadEventFired")
+        await original_command(self, "Page.navigate", params={
+            "url": "data:text/html,<title>previous-document</title>",
+        })
+        await asyncio.wait_for(loaded, 10)
+        observed["previous_document_load_delivered"] = True
+        marker.write_text(json.dumps(observed))
+    result = await original_command(self, method, *args, **kwargs)
+    if method != "Runtime.evaluate":
+        return result
+    value = result.get("result", {}).get("result", {}).get("value")
+    if not isinstance(value, str) or not kwargs["params"]["expression"].startswith(
+        "JSON.stringify({ready:"
+    ):
+        return result
+    state = json.loads(value)
+    if (state["href"] == state["expected_href"] and state["document_state"] == "complete"
+            and state["plotly_type"] == "undefined"):
+        assert not state["ready"], state
+        held = dict(state, target_id=self.target_id)
+        observed.setdefault("held_documents", []).append(held)
+        marker.write_text(json.dumps(observed))
+        # Release each real document that the renderer polls, including new targets.
+        release = await original_command(self, "Runtime.evaluate", params={
+            "expression": "window.completeDiagnosticPlotlyLoad();typeof Plotly.newPlot === 'function'",
+            "returnByValue": True,
+        })
+        held["script_load"] = release["result"]["result"].get("value")
+        marker.write_text(json.dumps(observed))
+        assert held["script_load"] is True, release
+    return result
+
+kaleido.Kaleido.__init__ = init
+choreographer.Tab.send_command = command
+""".replace("MARKER", repr(str(marker))).replace("DELAYED_BUNDLE", repr(str(delayed_bundle)))
     monkeypatch.setattr(_pdf_process, "_BOOTSTRAP", patch + "\n" + _pdf_process._BOOTSTRAP)
     monkeypatch.setattr(_pdf_process, "_RENDER_TIMEOUT", 30)
     monkeypatch.setattr(pio.defaults, "mathjax", False)
     figure = go.Figure(go.Bar(x=["A", "B"], y=[1, 3]))
     figure.update_layout(title="Renderer document is ready")
     original = figure.to_json()
-    with ThreadingHTTPServer(("127.0.0.1", 0), DelayedBundle) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        delayed_bundle = f"http://127.0.0.1:{server.server_port}/plotly.min.js"
-        renderer_patch = r"""
-import kaleido
-original_init=kaleido.Kaleido.__init__
-def init(self,*args,**kwargs):
-    kwargs['plotlyjs']=DELAYED_BUNDLE
-    original_init(self,*args,**kwargs)
-kaleido.Kaleido.__init__=init
-""".replace("DELAYED_BUNDLE", repr(delayed_bundle))
-        monkeypatch.setattr(
-            _pdf_process, "_BOOTSTRAP", renderer_patch + "\n" + _pdf_process._BOOTSTRAP
-        )
-        try:
-            output = export_figures_to_pdf(
-                [figure, figure], tmp_path / "ready-document.pdf", scale=1
-            )
-        finally:
-            server.shutdown()
-            thread.join(timeout=5)
-    assert json.loads(marker.read_text())["previous_document_load_delivered"]
-    assert requested and set(requested) == {"/plotly.min.js"}
+    output = export_figures_to_pdf([figure, figure], tmp_path / "ready-document.pdf", scale=1)
+    evidence = json.loads(marker.read_text())
+    assert evidence["previous_document_load_delivered"]
+    assert evidence["held_documents"]
+    assert all(
+        row["plotly_type"] == "undefined" and row["script_load"]
+        for row in evidence["held_documents"]
+    )
     pages = pypdf.PdfReader(output).pages
     assert len(pages) == 2
     assert all("Renderer document is ready" in page.extract_text() for page in pages)
