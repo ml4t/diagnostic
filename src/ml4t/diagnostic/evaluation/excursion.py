@@ -175,8 +175,10 @@ def compute_excursions(
     """Compute MFE/MAE for each horizon.
 
     For each bar t and horizon h:
-    - MFE[t,h] = max(high[t:t+h]) / prices[t] - 1  (for pct)
-    - MAE[t,h] = min(low[t:t+h]) / prices[t] - 1   (for pct)
+    Entry occurs at the close of bar t. The extrema include the entry price
+    and bars t+1 through t+h inclusive. A move entirely against the position
+    has zero favorable excursion, and vice versa. Row t corresponds to entry
+    t for every horizon; the final max(horizons) entries lack a full window.
 
     When ``high``/``low`` are not provided, close prices are used for both
     (legacy behavior). For accurate MFE/MAE that captures intraday extremes,
@@ -254,12 +256,13 @@ def compute_excursions(
     entry = price_array[:output_len]
 
     for h in horizons:
-        # Sliding window views — zero-copy, shape (n - h, h + 1)
-        high_windows = sliding_window_view(high_array, h + 1)[:output_len]
-        low_windows = sliding_window_view(low_array, h + 1)[:output_len]
-
-        forward_max = np.max(high_windows, axis=1)
-        forward_min = np.min(low_windows, axis=1)
+        if h == 0:
+            forward_max = forward_min = entry
+        else:
+            high_windows = sliding_window_view(high_array[1:], h)[:output_len]
+            low_windows = sliding_window_view(low_array[1:], h)[:output_len]
+            forward_max = np.maximum(entry, high_windows.max(axis=1))
+            forward_min = np.minimum(entry, low_windows.min(axis=1))
 
         # Mask invalid entries (non-positive or NaN)
         invalid = (entry <= 0) | np.isnan(entry)
