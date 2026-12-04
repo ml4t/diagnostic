@@ -1,0 +1,25 @@
+name: Set up a stable supported interpreter
+description: Select the requested final CPython release for uv
+inputs:
+  version:
+    description: Python major.minor
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.version }}
+        allow-prereleases: false
+    - shell: bash
+      env:
+        EXPECTED_PYTHON: ${{ inputs.version }}
+      run: |
+        python - <<'PY'
+        import os
+        import sys
+        expected = tuple(map(int, os.environ["EXPECTED_PYTHON"].split(".")))
+        assert sys.version_info[:2] == expected and sys.version_info.releaselevel == "final", sys.version
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+            print(f"UV_PYTHON={sys.executable}", file=env)
+        PY

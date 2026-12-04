@@ -34,17 +34,14 @@ engineering, modeling, signal and strategy evaluation, backtesting, and live dep
 
 ## Installation and Support
 
-The supported Python versions are 3.12, 3.13, and 3.14 on Linux, macOS, and
+Diagnostic 0.3 supports Python 3.12 through 3.15 on Linux, macOS, and
 Windows.
 
 ```bash
 uv add ml4t-diagnostic
 ```
 
-Python 3.15 support is pending complete native and installed-package
-qualification. Focused core source checks have passed on all three operating
-systems. Progress is tracked in
-[issue #45](https://github.com/ml4t/diagnostic/issues/45).
+On Python 3.15, the acquisition extras require ml4t-data 0.4.0 or later.
 
 ## Quick Start
 
