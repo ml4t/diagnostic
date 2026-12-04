@@ -355,9 +355,9 @@ class TestHighLowExcursions:
             low=pl.Series(low),
         )
 
-        # At index 0 (entry=100), horizon=2: window is indices 0,1,2
-        # forward_max of high[0:3] = max(101, 106, 100) = 106
-        # forward_min of low[0:3]  = min(99, 99, 96) = 96
+        # At index 0 (entry=100), horizon=2: observe indices 1,2 after the entry close
+        # forward_max of high[1:3] = max(106, 100) = 106
+        # forward_min of low[1:3]  = min(99, 96) = 96
         # MFE = (106 - 100) / 100 = 0.06
         # MAE = (96 - 100) / 100 = -0.04
         assert pytest.approx(result["mfe_2"][0], rel=0.01) == 0.06
@@ -463,3 +463,17 @@ class TestHighLowExcursions:
 
         assert isinstance(result, pl.DataFrame)
         assert pytest.approx(result["mfe_2"][0], rel=0.01) == 0.06
+
+
+def test_close_entry_excludes_pre_entry_extremes_and_aligns_horizons():
+    prices = np.array([100.0, 101.0, 106.0, 98.0])
+    high = np.array([120.0, 102.0, 108.0, 99.0])
+    low = np.array([80.0, 99.0, 104.0, 96.0])
+    result = compute_excursions(prices, [1, 2], high=high, low=low)
+    np.testing.assert_allclose(result["mfe_1"], [0.02, 7 / 101])
+    np.testing.assert_allclose(result["mae_1"], [-0.01, 0.0])
+    np.testing.assert_allclose(result["mfe_2"], [0.08, 7 / 101])
+    np.testing.assert_allclose(result["mae_2"], [-0.01, -5 / 101])
+    close_only = compute_excursions(prices, [1], return_type="abs")
+    np.testing.assert_array_equal(close_only["mfe_1"], [1, 5, 0])
+    np.testing.assert_array_equal(close_only["mae_1"], [0, 0, -8])
