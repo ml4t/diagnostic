@@ -1,25 +1,36 @@
 # ml4t-diagnostic
 
-[![Python 3.12-3.14](https://img.shields.io/badge/python-3.12--3.14-blue.svg)](https://www.python.org/downloads/)
+[![CI](https://github.com/ml4t/diagnostic/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ml4t/diagnostic/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/ml4t-diagnostic)](https://pypi.org/project/ml4t-diagnostic/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python](https://img.shields.io/pypi/pyversions/ml4t-diagnostic)](https://pypi.org/project/ml4t-diagnostic/)
+[![Downloads](https://static.pepy.tech/badge/ml4t-diagnostic/month)](https://pepy.tech/project/ml4t-diagnostic)
 
 Signal diagnostics, statistical validation, and backtest evaluation for quantitative trading workflows.
 
 Use `ml4t-diagnostic` to evaluate cross-sectional signals, construct purged
 time-series validation folds, correct strategy statistics for selection bias,
-analyze feature and trade behavior, and produce backtest reports.
+analyze feature and trade behavior, and produce backtest reports. It accepts engineered
+features, predictions, and backtest results from the other ML4T libraries, and the
+signal-analysis workflow below needs no external service or special hardware.
 
-## ML4T Library Ecosystem
+## The ML4T library ecosystem
 
-`ml4t-diagnostic` is one of seven libraries supporting the workflow described
-in [Machine Learning for Trading](https://www.ml4trading.io/).
+Six libraries cover one workflow, from raw market data to a strategy running against a
+broker. They share the data, artifact, and lifecycle contracts in
+[`ml4t-specs`](https://github.com/ml4t/specs), and they are the libraries used throughout
+[Machine Learning for Trading, 3rd Edition](https://github.com/stefan-jansen/machine-learning-for-trading).
 
-![ML4T library ecosystem](docs/images/ml4t_ecosystem_workflow_color.png)
+![The six ML4T libraries arranged as one left-to-right workflow: market data, feature and label
+engineering, modeling, signal and strategy evaluation, backtesting, and live deployment](docs/images/ml4t_ecosystem_workflow_color.png)
 
-It accepts engineered features, predictions, and backtest results from the
-other ML4T libraries, but the primary signal-analysis workflow below has no
-external service or special hardware requirement.
+| Stage | Library | What it does |
+|---|---|---|
+| Data | [`ml4t-data`](https://github.com/ml4t/data) | Market data acquisition from 19+ providers behind one interface |
+| Signal | [`ml4t-engineer`](https://github.com/ml4t/engineer) | Features, labels, alternative bars, and leakage-safe datasets |
+| Models | [`ml4t-models`](https://github.com/ml4t/models) | Finance-native latent factors, SDFs, prediction, and portfolio learning |
+| Evaluation | `ml4t-diagnostic` (this repository) | Feature validation, strategy diagnostics, and the Deflated Sharpe Ratio |
+| Strategy | [`ml4t-backtest`](https://github.com/ml4t/backtest) | Event-driven backtesting with realistic execution |
+| Deployment | [`ml4t-live`](https://github.com/ml4t/live) | Live trading with broker integrations and risk checks |
 
 ## Installation and Support
 
@@ -130,15 +141,6 @@ these optional runtimes.
 - [Book guide](docs/book-guide/index.md)
 - [Issue tracker](https://github.com/ml4t/diagnostic/issues)
 - [Release notes](https://github.com/ml4t/diagnostic/releases)
-
-## Related Libraries
-
-- [ml4t-data](https://github.com/ml4t/data) provides market and factor data.
-- [ml4t-engineer](https://github.com/ml4t/engineer) creates model features.
-- [ml4t-models](https://github.com/ml4t/models) trains and evaluates models.
-- [ml4t-backtest](https://github.com/ml4t/backtest) produces backtest results.
-- [ml4t-live](https://github.com/ml4t/live) runs qualified strategies live.
-- [ml4t-specs](https://github.com/ml4t/specs) defines shared artifact contracts.
 
 ## Development
 
