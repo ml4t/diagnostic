@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -25,8 +25,9 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.10.9"
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+      - uses: ./.github/actions/setup-supported-python
+        with:
+          version: ${{ matrix.python-version }}
       - name: Install OpenMP runtime on macOS
         if: runner.os == 'macOS'
         run: brew install libomp
@@ -42,4 +43,6 @@ jobs:
           tests/test_visualization/test_pdf_process_ownership.py
           tests/test_visualization/test_report_generation.py
           tests/test_visualization/test_report_literal_titles.py
+          tests/test_visualization/test_trade_chart_text_layout.py
+          tests/test_integration/test_cost_sensitivity_panel.py
           -v -s -n 0 --timeout 120 --tb=short

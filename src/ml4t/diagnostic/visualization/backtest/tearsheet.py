@@ -245,6 +245,7 @@ _SECTION_WORKSPACE_MAP: dict[str, str] = {
     "ic_time_series": "ml",
     "quintile_returns": "ml",
     "prediction_trade_alignment": "ml",
+    "shap_worst_trades": "ml",
     "shap_errors": "ml",
     # Methodology
     "methodology_notes": "methodology",
@@ -306,6 +307,7 @@ _WORKSPACE_SECTION_ORDER: dict[str, tuple[str, ...]] = {
         "ic_time_series",
         "quintile_returns",
         "prediction_trade_alignment",
+        "shap_worst_trades",
         "shap_errors",
     ),
     "methodology": ("methodology_notes",),
@@ -332,6 +334,19 @@ _COLLAPSIBLE_SECTIONS: set[str] = {
     "trade_waterfall",
     "shap_errors",
 }
+
+#: Sections that render a TradeShapResult; enabled whenever one is supplied.
+_SHAP_SECTIONS: tuple[str, ...] = ("shap_worst_trades", "shap_errors")
+
+
+def _enable_shap_sections(tmpl: TearsheetTemplate, shap_result: TradeShapResult | None) -> None:
+    """Enable the template's SHAP sections when a Trade-SHAP result is supplied."""
+    if shap_result is None:
+        return
+    for section in tmpl.sections:
+        if section.name in _SHAP_SECTIONS:
+            section.enabled = True
+
 
 # Interpretive footnotes — brief guidance for complex charts
 _SECTION_FOOTNOTES: dict[str, str] = {
@@ -361,10 +376,10 @@ _SECTION_FOOTNOTES: dict[str, str] = {
         "clusters far right suggest stops are too loose."
     ),
     "cost_sensitivity": (
-        "<strong>Reading:</strong> The breakeven point shows how much transaction costs "
-        "can increase before the strategy becomes unprofitable. "
-        "A narrow margin suggests fragility to execution costs. "
-        "Scroll this panel horizontally on narrow screens."
+        "<strong>Reading:</strong> Each point scales the commission and slippage the "
+        "backtest paid. Zero is the return before costs; Current is the backtest as run. "
+        "The breakeven point shows how much costs can rise before the Sharpe ratio "
+        "reaches zero; a narrow margin suggests fragility to execution costs."
     ),
     "factor_attribution": (
         "<strong>Reading:</strong> Additive attribution: \u03b2 \u00d7 factor return. "
@@ -948,6 +963,8 @@ def generate_backtest_tearsheet(
                 "prediction_trade_alignment",
             ):
                 section.enabled = True
+
+    _enable_shap_sections(tmpl, shap_result)
 
     # Auto-enable factor sections when factor_data is provided
     if supplied_holdings is not None:
@@ -1990,12 +2007,28 @@ def _render_cost_waterfall(ctx: _SectionContext) -> str | None:
 
 
 def _render_cost_sensitivity(ctx: _SectionContext) -> go.Figure | None:
-    if ctx.returns is None:
+    # Returns alone do not say whether costs were deducted or what was traded, so
+    # the panel needs the profile's fills to scale the costs the run actually paid.
+    if ctx.profile is None:
         return None
+    costs = ctx.profile.cost_returns
+    if costs is None or not float(costs.abs().sum()) > 0:
+        return None
+    activity = ctx.profile.activity["metrics"]
+    notional = activity.get("total_filled_notional") or 0.0
+    realized_bps = (
+        float(activity.get("total_implementation_cost", 0.0)) / notional * 10_000
+        if notional > 0
+        else None
+    )
     from .cost_attribution import plot_cost_sensitivity
 
     return plot_cost_sensitivity(
-        ctx.returns, theme=ctx.theme, periods_per_year=ctx.periods_per_year
+        ctx.profile.daily_returns,
+        base_costs_bps=realized_bps,
+        realized_costs=costs,
+        theme=ctx.theme,
+        periods_per_year=ctx.periods_per_year,
     )
 
 
@@ -2348,6 +2381,14 @@ def _get_prediction_adapter(ctx: _SectionContext) -> Any:
     if ctx.predictions is not None and not ctx.predictions.is_empty():
         return _PredictionAdapter(ctx.predictions, ctx.equity_curve)
     return None
+
+
+def _render_shap_worst_trades(ctx: _SectionContext) -> go.Figure | None:
+    if ctx.shap_result is None or not ctx.shap_result.explanations:
+        return None
+    from .shap_patterns import plot_shap_worst_trades
+
+    return plot_shap_worst_trades(ctx.shap_result, theme=ctx.theme)
 
 
 def _render_shap_errors(ctx: _SectionContext) -> go.Figure | None:
@@ -2864,6 +2905,7 @@ _SECTION_REGISTRY: dict[str, Any] = {
     "ic_time_series": _render_ic_time_series,
     "quintile_returns": _render_quintile_returns,
     "prediction_trade_alignment": _render_prediction_trade_alignment,
+    "shap_worst_trades": _render_shap_worst_trades,
     "shap_errors": _render_shap_errors,
     # Factors
     "holdings_factor_exposures": lambda ctx: _render_holdings_factor_section(
@@ -3037,8 +3079,9 @@ class BacktestTearsheet:
         return self
 
     def add_shap_result(self, shap_result: TradeShapResult) -> BacktestTearsheet:
-        """Add SHAP analysis result for error pattern visualization."""
+        """Add a Trade-SHAP result and enable its worst-trade and error-pattern sections."""
         self.shap_result = shap_result
+        _enable_shap_sections(self.template, shap_result)
         return self
 
     def add_factor_data(self, factor_data: FactorData) -> BacktestTearsheet:

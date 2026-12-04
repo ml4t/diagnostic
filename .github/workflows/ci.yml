@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13", "3.14"]
+        python: ["3.12", "3.13", "3.14", "3.15"]
     env:
       UV_PYTHON: ${{ matrix.python }}
       PDF_FAILURE_BASE: 0bf1d11081db0559ef66dd649af90641bca3675b
@@ -104,7 +104,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.10.9"
-      - run: uv python install "${{ matrix.python }}"
+      - uses: ./.github/actions/setup-supported-python
+        with:
+          version: ${{ matrix.python }}
       - name: Build the actual failing-base and repaired packages
         shell: python
         run: |
@@ -134,7 +136,7 @@ jobs:
           import ml4t.diagnostic as diagnostic
           variant = sys.argv[1]
           revision = os.environ["PDF_FAILURE_BASE"] if variant == "base" else os.environ["GITHUB_SHA"]
-          assert version("ml4t-diagnostic") == diagnostic.__version__ and sys.version_info[:2] == tuple(map(int, os.environ["UV_PYTHON"].split(".")))
+          assert version("ml4t-diagnostic") == diagnostic.__version__ and sys.version_info[:2] == tuple(map(int, "${{ matrix.python }}".split(".")))
           package = Path(diagnostic.__file__).resolve().parents[2]
           assert not package.is_relative_to(Path.cwd())
           with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", revision, "src/ml4t/diagnostic"]))) as archive:
@@ -302,10 +304,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: python
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   docs:
     name: Strict Documentation
