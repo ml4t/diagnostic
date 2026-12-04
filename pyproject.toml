@@ -236,7 +236,7 @@ test = [
 ]
 dev = [
     { include-group = "test" },
-    "packaging==26.3",
+    "packaging==26.4",
     "ruff>=0.8.0",
     "ty",
     "pre-commit>=3.3.0",
