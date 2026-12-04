@@ -54,10 +54,9 @@ jobs:
     needs: preflight
     permissions:
       contents: read
-    uses: ml4t/ecosystem/.github/workflows/qualify-library.yml@544ca34d5f3d22f6b6094c093fbfdb460b2387ea # 2026-11-25 Python 3.15 deferral through 2026-12-31
+    uses: ml4t/ecosystem/.github/workflows/qualify-library.yml@544ca34d5f3d22f6b6094c093fbfdb460b2387ea # Stable Python 3.15 qualification
     with:
       import-package: ml4t.diagnostic
-      prerelease-exception: python-315-scipy
 
   validate:
     needs: preflight

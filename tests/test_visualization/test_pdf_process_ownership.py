@@ -1067,7 +1067,6 @@ def test_real_pdf_cleanup_owns_browser_without_hiding_render_failures(
 def test_browser_pipe_shutdown_does_not_change_a_pending_inherited_read(tmp_path):
     import ctypes
     import runpy
-    import threading
     import time
     import types
     from ctypes import wintypes
@@ -1143,8 +1142,7 @@ print(json.dumps(result),flush=True)
             text=True,
         )
         thread_handle = None
-        closer = None
-        errors = []
+        release = None
         try:
             deadline = time.monotonic() + 5
             while not ready.exists() and time.monotonic() < deadline:
@@ -1173,23 +1171,28 @@ print(json.dumps(result),flush=True)
             assert call["first_argument"] == int(inherited_read)
             channel.open()
 
-            def close_actual_channel():
-                try:
-                    channel.close()
-                except BaseException as error:
-                    errors.append(repr(error))
-
-            closer = threading.Thread(target=close_actual_channel, daemon=True)
-            closer.start()
-            closer.join(timeout=1)
-            blocked = closer.is_alive()
-            if blocked:
-                if not api.GetThreadIOPendingFlag(thread_handle, ctypes.byref(pending)):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                assert pending.value, "Shutdown delay was not the real pending peer read"
-                os.write(channel._write_to_browser, b"x")
-            closer.join(timeout=5)
-            assert not closer.is_alive() and not errors, errors
+            # The restored vendor call may block inside os.set_blocking. Release the
+            # verified read from a separate interpreter with its own copy of the writer.
+            release = subprocess.Popen(
+                [
+                    sys._base_executable,
+                    "-I",
+                    str(Path(__file__).with_name("_release_pipe_read.py")),
+                    str(tid),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=channel._write_to_browser,
+                stderr=subprocess.PIPE,
+            )
+            assert release.stdin is not None and release.stderr is not None
+            assert release.stderr.readline().rstrip() == b"ready"
+            release.stdin.write(b"s")
+            release.stdin.flush()
+            channel.close()
+            release.stdin.close()
+            status = release.wait(timeout=5)
+            assert status in (0, 1), release.stderr.read()
+            blocked = status == 1
             output, stderr = peer.communicate(timeout=5)
             assert peer.returncode == 0, stderr
             result = {
@@ -1205,8 +1208,12 @@ print(json.dumps(result),flush=True)
             if peer.poll() is None:
                 peer.kill()
             peer.wait(timeout=5)
-            if closer is not None:
-                closer.join(timeout=5)
+            if release is not None:
+                if release.poll() is None:
+                    release.kill()
+                release.wait(timeout=5)
+                release.stderr.close()
+                release.stdin.close()
             if thread_handle:
                 api.CloseHandle(thread_handle)
             channel.close()
@@ -1590,36 +1597,82 @@ def test_real_early_pipe_closure_is_still_rejected_when_owned_cleanup_succeeds(t
     assert cleanup["owned_cleanup_returned"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Actual Windows thread suspend counts required")
+def test_windows_suspension_control_rejects_live_threads_without_releasing_held_peer():
+    import runpy
+
+    psutil = pytest.importorskip("psutil")
+    observe = runpy.run_path(str(Path(__file__).with_name("_pdf_suspension.py")))[
+        "observe_suspended"
+    ]
+    code = "import sys; print('ready',flush=True); print(sys.stdin.readline().strip(),flush=True)"
+    with subprocess.Popen(
+        [sys.executable, "-u", "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as child:
+        process = psutil.Process(child.pid)
+        try:
+            assert child.stdout.readline().strip() == "ready"
+            with pytest.raises(AssertionError, match="was not suspended before observation"):
+                observe(process)
+            process.suspend()
+            first, second = observe(process), observe(process)
+            assert first["thread_suspend_counts"] == second["thread_suspend_counts"]
+            assert all(count == 1 for count in first["thread_suspend_counts"].values())
+            child.stdin.write("released\n")
+            child.stdin.flush()
+            with pytest.raises(subprocess.TimeoutExpired):
+                child.wait(timeout=0.1)
+            process.resume()
+            stdout, _ = child.communicate(timeout=5)
+            assert child.returncode == 0 and stdout.strip() == "released"
+            print(json.dumps({"first": first, "second": second, "resumed_exit": child.returncode}))
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
 def test_unresponsive_browser_after_closed_channel_requires_verified_os_cleanup(tmp_path):
     pytest.importorskip("kaleido")
     pytest.importorskip("pypdf")
-    psutil = pytest.importorskip("psutil")
+    pytest.importorskip("psutil")
     target = tmp_path / "report.pdf"
-    probe = _PROBE.replace(
-        "threading.Timer(1,resume).start()",
-        "observed.with_suffix('.unresponsive-peer.json').write_text(json.dumps({"
-        "'pid':browser.pid,'created':browser.create_time(),'status':browser.status()}))",
-    ).replace(
-        "print('PDF close control: resume timer started',time.monotonic(),file=sys.stderr,flush=True)",
-        "print('PDF close control: browser stays suspended after channel close',file=sys.stderr,flush=True)",
+    helper = str(Path(__file__).with_name("_pdf_suspension.py").resolve())
+    setup = f"import runpy\nobserve_suspended=runpy.run_path({helper!r})['observe_suspended']\n"
+    probe = (
+        _PROBE.replace('patch=r"""\n', 'patch=r"""\n' + setup)
+        .replace(
+            "threading.Timer(1,resume).start()",
+            "observed.with_suffix('.unresponsive-peer.json').write_text("
+            "json.dumps(observe_suspended(browser)))",
+        )
+        .replace(
+            "print('PDF close control: resume timer started',time.monotonic(),file=sys.stderr,flush=True)",
+            "print('PDF close control: browser stays suspended after channel close',file=sys.stderr,flush=True)",
+        )
     )
     original = "_pdf_process._BOOTSTRAP=patch+chr(10)+_pdf_process._BOOTSTRAP"
     observation = r"""
+    import runpy
+    observe_suspended=runpy.run_path(SUSPENSION_HELPER)['observe_suspended']
     actual_termination_for_unresponsive_control=_pdf_process._OwnedProcesses.terminate
     def record_unresponsive_before_cleanup(self):
         browser_pid=int(next(iter(json.loads(observed.read_text()))))
         browser=psutil.Process(browser_pid)
-        observed.with_suffix('.os-cleanup.json').write_text(json.dumps({
-            'pid':browser.pid,'created':browser.create_time(),'status':browser.status()}))
+        observed.with_suffix('.os-cleanup.json').write_text(json.dumps(observe_suspended(browser)))
         return actual_termination_for_unresponsive_control(self)
     _pdf_process._OwnedProcesses.terminate=record_unresponsive_before_cleanup
-"""
+""".replace("SUSPENSION_HELPER", repr(helper))
     probe = probe.replace(original, original + observation)
     result = _run_pdf_probe(probe, ["close_command_hang_slow_shutdown", str(target), "0"])
     fault = json.loads(target.with_suffix(".processes.unresponsive-peer.json").read_text())
     cleanup = json.loads(target.with_suffix(".processes.os-cleanup.json").read_text())
-    assert fault == cleanup
-    assert fault["status"] == psutil.STATUS_STOPPED
+    assert {key: value for key, value in fault.items() if key != "status"} == {
+        key: value for key, value in cleanup.items() if key != "status"
+    }
     assert result["running"] == [] and result["neighbor_alive"]
 
 
@@ -2219,11 +2272,6 @@ def test_renderer_preload_keeps_the_outer_render_budget_for_a_slow_valid_script(
 
 
 def test_previous_blank_page_cannot_mark_unloaded_renderer_scripts_as_ready(tmp_path, monkeypatch):
-    import threading
-    import time
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from pathlib import Path
-
     pytest.importorskip("kaleido")
     pypdf = pytest.importorskip("pypdf")
     import plotly
@@ -2232,74 +2280,80 @@ def test_previous_blank_page_cannot_mark_unloaded_renderer_scripts_as_ready(tmp_
 
     from ml4t.diagnostic.visualization import _pdf_process, export_figures_to_pdf
 
-    bundle = (Path(plotly.__file__).parent / "package_data/plotly.min.js").read_bytes()
-    bundle = b"setTimeout(function(){\n" + bundle + b"\n}, 750);"
-    requested = []
-
-    class DelayedBundle(BaseHTTPRequestHandler):
-        def do_GET(self):
-            requested.append(self.path)
-            time.sleep(1)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/javascript")
-            self.send_header("Content-Length", str(len(bundle)))
-            self.end_headers()
-            try:
-                self.wfile.write(bundle)
-            except BrokenPipeError:
-                pass
-
-        def log_message(self, *_args):
-            pass
-
+    bundle = Path(plotly.__file__).parent / "package_data/plotly.min.js"
+    delayed_bundle = tmp_path / "delayed-plotly.js"
+    delayed_bundle.write_bytes(
+        b"window.completeDiagnosticPlotlyLoad = function () {\n" + bundle.read_bytes() + b"\n};"
+    )
     marker = tmp_path / "actual-previous-load.json"
     patch = r"""
-import asyncio,json,choreographer
+import asyncio
+import json
 from pathlib import Path
-marker=Path(MARKER)
-original_command=choreographer.Tab.send_command
-first_navigation=True
-async def command(self,method,*args,**kwargs):
-    global first_navigation
-    if method=='Page.navigate' and first_navigation:
-        first_navigation=False
-        loaded=self.subscribe_once('Page.loadEventFired')
-        await original_command(self,'Page.navigate',params={'url':'data:text/html,<title>previous-document</title>'})
-        await asyncio.wait_for(loaded,10)
-        marker.write_text(json.dumps({'previous_document_load_delivered':True}))
-    return await original_command(self,method,*args,**kwargs)
-choreographer.Tab.send_command=command
-""".replace("MARKER", repr(str(marker)))
+
+import choreographer
+import kaleido
+
+marker = Path(MARKER)
+original_command = choreographer.Tab.send_command
+original_init = kaleido.Kaleido.__init__
+observed = {}
+
+def init(self, *args, **kwargs):
+    kwargs["plotlyjs"] = Path(DELAYED_BUNDLE).as_uri()
+    original_init(self, *args, **kwargs)
+
+async def command(self, method, *args, **kwargs):
+    if method == "Page.navigate" and not observed:
+        loaded = self.subscribe_once("Page.loadEventFired")
+        await original_command(self, "Page.navigate", params={
+            "url": "data:text/html,<title>previous-document</title>",
+        })
+        await asyncio.wait_for(loaded, 10)
+        observed["previous_document_load_delivered"] = True
+        marker.write_text(json.dumps(observed))
+    result = await original_command(self, method, *args, **kwargs)
+    if method != "Runtime.evaluate":
+        return result
+    value = result.get("result", {}).get("result", {}).get("value")
+    if not isinstance(value, str) or not kwargs["params"]["expression"].startswith(
+        "JSON.stringify({ready:"
+    ):
+        return result
+    state = json.loads(value)
+    if (state["href"] == state["expected_href"] and state["document_state"] == "complete"
+            and state["plotly_type"] == "undefined"):
+        assert not state["ready"], state
+        held = dict(state, target_id=self.target_id)
+        observed.setdefault("held_documents", []).append(held)
+        marker.write_text(json.dumps(observed))
+        # Release each real document that the renderer polls, including new targets.
+        release = await original_command(self, "Runtime.evaluate", params={
+            "expression": "window.completeDiagnosticPlotlyLoad();typeof Plotly.newPlot === 'function'",
+            "returnByValue": True,
+        })
+        held["script_load"] = release["result"]["result"].get("value")
+        marker.write_text(json.dumps(observed))
+        assert held["script_load"] is True, release
+    return result
+
+kaleido.Kaleido.__init__ = init
+choreographer.Tab.send_command = command
+""".replace("MARKER", repr(str(marker))).replace("DELAYED_BUNDLE", repr(str(delayed_bundle)))
     monkeypatch.setattr(_pdf_process, "_BOOTSTRAP", patch + "\n" + _pdf_process._BOOTSTRAP)
     monkeypatch.setattr(_pdf_process, "_RENDER_TIMEOUT", 30)
     monkeypatch.setattr(pio.defaults, "mathjax", False)
     figure = go.Figure(go.Bar(x=["A", "B"], y=[1, 3]))
     figure.update_layout(title="Renderer document is ready")
     original = figure.to_json()
-    with ThreadingHTTPServer(("127.0.0.1", 0), DelayedBundle) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        delayed_bundle = f"http://127.0.0.1:{server.server_port}/plotly.min.js"
-        renderer_patch = r"""
-import kaleido
-original_init=kaleido.Kaleido.__init__
-def init(self,*args,**kwargs):
-    kwargs['plotlyjs']=DELAYED_BUNDLE
-    original_init(self,*args,**kwargs)
-kaleido.Kaleido.__init__=init
-""".replace("DELAYED_BUNDLE", repr(delayed_bundle))
-        monkeypatch.setattr(
-            _pdf_process, "_BOOTSTRAP", renderer_patch + "\n" + _pdf_process._BOOTSTRAP
-        )
-        try:
-            output = export_figures_to_pdf(
-                [figure, figure], tmp_path / "ready-document.pdf", scale=1
-            )
-        finally:
-            server.shutdown()
-            thread.join(timeout=5)
-    assert json.loads(marker.read_text())["previous_document_load_delivered"]
-    assert requested and set(requested) == {"/plotly.min.js"}
+    output = export_figures_to_pdf([figure, figure], tmp_path / "ready-document.pdf", scale=1)
+    evidence = json.loads(marker.read_text())
+    assert evidence["previous_document_load_delivered"]
+    assert evidence["held_documents"]
+    assert all(
+        row["plotly_type"] == "undefined" and row["script_load"]
+        for row in evidence["held_documents"]
+    )
     pages = pypdf.PdfReader(output).pages
     assert len(pages) == 2
     assert all("Renderer document is ready" in page.extract_text() for page in pages)

@@ -222,7 +222,7 @@ HTML reports remain an alternative when PDF export fails.
 
 Version 0.2.1 repairs a separate Windows pipe shutdown defect and requires patched
 pypdf versions. Those fixes do not establish a cause or repair for the intermittent
-native cleanup failure. Python support remains 3.12 through 3.14.
+native cleanup failure. Diagnostic 0.2 supports Python 3.12 through 3.14.
 
 See the [visualization API](../api/index.md#visualization) and the book's
 [performance reporting notebook](https://github.com/stefan-jansen/machine-learning-for-trading/blob/2d6e8f95eeccaee66906245606471f570b5807e5/16_strategy_simulation/09_performance_reporting.ipynb),
