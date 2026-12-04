@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- CPython 3.12, 3.13, or 3.14
+- CPython 3.12 through 3.15 for Diagnostic 0.3
 - Polars 0.20+
 
 ## Basic Installation
