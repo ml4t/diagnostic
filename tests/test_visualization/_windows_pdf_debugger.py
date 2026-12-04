@@ -68,10 +68,18 @@ class DebugEvent(ctypes.Structure):
     ]
 
 
-def hold_exit(pid: int, ready: Path, blocked: Path, release_delay: float | None = None) -> None:
+def hold_exit(
+    pid: int,
+    ready: Path,
+    blocked: Path,
+    release_delay: float | None = None,
+    *,
+    kill_on_exit: bool = True,
+) -> None:
     api = ctypes.WinDLL("kernel32", use_last_error=True)
     signatures = {
         "DebugActiveProcess": ([wintypes.DWORD], wintypes.BOOL),
+        "DebugSetProcessKillOnExit": ([wintypes.BOOL], wintypes.BOOL),
         "WaitForDebugEvent": ([ctypes.POINTER(DebugEvent), wintypes.DWORD], wintypes.BOOL),
         "ContinueDebugEvent": ([wintypes.DWORD] * 3, wintypes.BOOL),
         "OpenProcess": ([wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
@@ -94,6 +102,8 @@ def hold_exit(pid: int, ready: Path, blocked: Path, release_delay: float | None 
 
     try:
         check(api.DebugActiveProcess(pid))
+        if not kill_on_exit:
+            check(api.DebugSetProcessKillOnExit(False))
         process_handle = api.OpenProcess(0x00101000, False, pid)
         check(process_handle)
         while True:
@@ -152,7 +162,10 @@ def main() -> None:
     assert sys.stdin.buffer.read(1) == b"1", (
         "Debugger must receive the ownership handshake before attaching"
     )
-    hold_exit(pid, ready, blocked, float(sys.argv[4]) if len(sys.argv) > 4 else None)
+    option = sys.argv[4] if len(sys.argv) > 4 else None
+    detach_on_exit = option == "--detach-on-exit"
+    delay = float(option) if option is not None and not detach_on_exit else None
+    hold_exit(pid, ready, blocked, delay, kill_on_exit=not detach_on_exit)
 
 
 if __name__ == "__main__":

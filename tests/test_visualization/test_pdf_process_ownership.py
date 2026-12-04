@@ -389,7 +389,9 @@ else:
             ready=observed.with_suffix('.debugger-ready.json')
             blocked=observed.with_suffix('.kernel-exit.json')
             debugger=subprocess.Popen(
-                [sys.executable,sys.argv[5],str(browser_pid),str(ready),str(blocked)],
+                # The Windows job must terminate the browser. A dying test debugger
+                # must not request a second termination with STATUS_DEBUGGER_INACTIVE.
+                [sys.executable,sys.argv[5],str(browser_pid),str(ready),str(blocked),'--detach-on-exit'],
                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             handle=self.job.api.OpenProcess(0x1101,False,debugger.pid)
             if not handle: raise ctypes.WinError(ctypes.get_last_error())
@@ -1524,6 +1526,46 @@ def test_unknown_worker_exit_still_stops_all_native_job_members(tmp_path):
     assert "code 7" in error["message"]
     assert not any("cleanup failed" in note for note in error["notes"])
     assert result["running"] == [] and result["neighbor_alive"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Actual Windows debugger exit required")
+@pytest.mark.parametrize("detach", [False, True], ids=["kill-default", "detach"])
+def test_debugger_exit_action_uses_the_selected_native_policy(tmp_path, detach):
+    import time
+
+    debugger = Path(__file__).with_name("_windows_pdf_debugger.py")
+    ready = tmp_path / "attached.json"
+    blocked = tmp_path / "blocked.json"
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as target:
+        try:
+            args = [sys.executable, str(debugger), str(target.pid), str(ready), str(blocked)]
+            if detach:
+                args.append("--detach-on-exit")
+            with subprocess.Popen(args, stdin=subprocess.PIPE) as helper:
+                try:
+                    helper.stdin.write(b"1")
+                    helper.stdin.close()
+                    deadline = time.monotonic() + 8
+                    while (
+                        not ready.exists() and helper.poll() is None and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.01)
+                    assert json.loads(ready.read_text()) == {
+                        "pid": target.pid,
+                        "debugger": helper.pid,
+                    }
+                finally:
+                    helper.kill()
+                    helper.wait(timeout=5)
+            if detach:
+                with pytest.raises(subprocess.TimeoutExpired):
+                    target.wait(timeout=2)
+            else:
+                assert target.wait(timeout=5) == 0xC0000354
+        finally:
+            if target.poll() is None:
+                target.kill()
+                target.wait(timeout=5)
 
 
 @pytest.mark.skipif(

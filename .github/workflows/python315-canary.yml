@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       native-pipe-probe:
-        description: Diagnose an actual pending Windows browser-output write without full qualification
+        description: Diagnose the Windows PDF debugger-exit control
         type: boolean
         default: false
       browser-qualification:
@@ -76,10 +76,12 @@ jobs:
           if-no-files-found: error
 
   native-pipe-probe:
-    name: Windows native browser-output pipe probe
+    name: Windows PDF debugger-exit diagnosis
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.native-pipe-probe }}
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      ML4T_PDF_NATIVE_TRACE: timeout
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,24 +91,16 @@ jobs:
           version: "0.10.9"
       - run: uv python install 3.13
       - run: uv sync --frozen --python 3.13 --dev --extra viz
-      - name: Test suspended pending native I/O without a debugger
-        run: uv run --no-sync python scripts/probe_windows_pdf_native_io.py
-      - name: Exercise the actual inherited output endpoint
+      - name: Verify debugger policy and preserve real PDF cleanup controls
         shell: bash
         run: |
           mkdir -p artifacts
           uv run --no-sync python -m pytest -o addopts= -n 0 -vv -rA --timeout 120 \
             --junitxml=artifacts/native-pipe-probe.xml --basetemp=artifacts/native-pipe-tmp \
-            tests/test_visualization/test_pdf_process_ownership.py::test_browser_output_shutdown_does_not_block_a_pending_inherited_write \
-            tests/test_visualization/test_pdf_process_ownership.py::test_browser_pipe_shutdown_does_not_change_a_pending_inherited_read \
-            tests/test_visualization/test_pdf_process_ownership.py::test_browser_pipe_close_releases_its_idle_reader_without_peer_output \
-            tests/test_visualization/test_pdf_process_ownership.py::test_browser_partial_utf8_frame_does_not_block_nonblocking_reads \
-            'tests/test_visualization/test_pdf_process_ownership.py::test_real_pdf_cleanup_owns_browser_without_hiding_render_failures[profile_sharing]' \
-            'tests/test_visualization/test_pdf_process_ownership.py::test_real_pdf_cleanup_owns_browser_without_hiding_render_failures[close_error-0]' \
-            'tests/test_visualization/test_pdf_process_ownership.py::test_real_pdf_cleanup_owns_browser_without_hiding_render_failures[render_error-0]' \
-            'tests/test_visualization/test_pdf_process_ownership.py::test_real_pdf_cleanup_owns_browser_without_hiding_render_failures[pipe_number_reuse-0]' \
-            tests/test_visualization/test_pdf_process_ownership.py::test_windows_suspension_control_rejects_live_threads_without_releasing_held_peer \
-            tests/test_visualization/test_pdf_process_ownership.py::test_unresponsive_browser_after_closed_channel_requires_verified_os_cleanup
+            tests/test_visualization/test_pdf_process_ownership.py::test_debugger_exit_action_uses_the_selected_native_policy \
+            tests/test_visualization/test_pdf_process_ownership.py::test_crashed_worker_cleanup_stops_late_job_members_before_process_waits \
+            tests/test_visualization/test_pdf_process_ownership.py::test_lost_worker_exit_evidence_leaves_a_real_kernel_exit_pending \
+            tests/test_visualization/test_pdf_process_ownership.py::test_unknown_worker_exit_still_stops_all_native_job_members
       - name: Retain native evidence regardless of outcome
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -116,6 +110,7 @@ jobs:
           if-no-files-found: error
 
   source-canary:
+    if: ${{ !inputs.native-pipe-probe }}
     name: Source probe / ${{ matrix.os }} / Python 3.15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
