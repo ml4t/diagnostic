@@ -391,7 +391,8 @@ else:
             debugger=subprocess.Popen(
                 # The Windows job must terminate the browser. A dying test debugger
                 # must not request a second termination with STATUS_DEBUGGER_INACTIVE.
-                [sys.executable,sys.argv[5],str(browser_pid),str(ready),str(blocked),'--detach-on-exit'],
+                [sys._base_executable,'-I',sys.argv[5],str(browser_pid),str(ready),str(blocked),
+                    '--detach-on-exit'],
                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             handle=self.job.api.OpenProcess(0x1101,False,debugger.pid)
             if not handle: raise ctypes.WinError(ctypes.get_last_error())
@@ -417,6 +418,7 @@ else:
                     time.sleep(.01)
                 assert attachment is not None, 'Owned debugger readiness was not readable before its deadline'
                 assert 'error' not in attachment,attachment
+                assert attachment=={'pid':browser_pid,'debugger':debugger.pid},attachment
                 earlier=self.observed.get(debugger.pid)
                 assert earlier is None or not earlier.is_running(), 'Control must reproduce a late job member'
                 observed.with_suffix('.late-job.json').write_text(json.dumps({
@@ -1536,9 +1538,10 @@ def test_debugger_exit_action_uses_the_selected_native_policy(tmp_path, detach):
     debugger = Path(__file__).with_name("_windows_pdf_debugger.py")
     ready = tmp_path / "attached.json"
     blocked = tmp_path / "blocked.json"
-    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as target:
+    interpreter = sys._base_executable
+    with subprocess.Popen([interpreter, "-I", "-c", "import time; time.sleep(60)"]) as target:
         try:
-            args = [sys.executable, str(debugger), str(target.pid), str(ready), str(blocked)]
+            args = [interpreter, "-I", str(debugger), str(target.pid), str(ready), str(blocked)]
             if detach:
                 args.append("--detach-on-exit")
             with subprocess.Popen(args, stdin=subprocess.PIPE) as helper:
