@@ -13,7 +13,7 @@ import polars as pl
 from ml4t.diagnostic.backends.adapter import DataFrameAdapter
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
+    from numpy.typing import ArrayLike, NDArray
 
 
 def _clean_returns(returns: Union[pl.Series, pd.Series, "NDArray[Any]"]) -> "NDArray[Any]":
@@ -76,9 +76,40 @@ def _periodic_sharpe_from_samples(
     return float(sharpe)
 
 
+def _running_peak(values: np.ndarray, initial: float) -> np.ndarray:
+    return np.maximum.accumulate(np.maximum(values, initial))
+
+
+def _pnl_drawdown_path(pnl: "ArrayLike", cumulative: bool) -> np.ndarray:
+    values = np.asarray(pnl, dtype=np.float64)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError("P&L must be a finite one-dimensional series")
+    with np.errstate(over="raise", invalid="raise"):
+        levels = values if cumulative else np.cumsum(values)
+        return levels - _running_peak(levels, 0.0)
+
+
+def additive_drawdown(pnl: "ArrayLike", *, cumulative: bool = False) -> tuple[np.ndarray, float]:
+    """Return the drawdown path and deepest loss in P&L units, starting flat.
+
+    Supply increments in observation order, or levels with cumulative=True.
+    An empty path has no maximum drawdown and returns NaN for its depth.
+    """
+    path = _pnl_drawdown_path(pnl, cumulative)
+    return path, float(path.min()) if path.size else np.nan
+
+
+def additive_drawdown_expr(pnl: pl.Expr, *, cumulative: bool = False) -> pl.Expr:
+    """Return a currency drawdown expression. Use .over(group) to reset the peak per group."""
+    return pnl.map_batches(
+        lambda series: pl.Series(_pnl_drawdown_path(series.to_numpy(), cumulative)),
+        return_dtype=pl.Float64,
+    )
+
+
 def _drawdown_from_wealth(wealth: np.ndarray) -> np.ndarray:
     """Return declines from a high-water mark seeded by initial unit wealth."""
-    high_water = np.maximum.accumulate(np.maximum(wealth, 1.0))
+    high_water = _running_peak(wealth, 1.0)
     return wealth / high_water - 1.0
 
 
