@@ -15,7 +15,7 @@ ROOT = Path(__file__).parents[1]
 PYTHON_FENCE = re.compile(r"^```python\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 PAGES = {
     "README.md": ("IC (1D):", "Q5-Q1 spread (1D):"),
-    "docs/index.md": ("Probability of skill:", "Significant: False"),
+    "docs/index.md": ("Model confidence score:", "Significant: False"),
     "docs/getting-started/quickstart.md": ("1-day IC: 0.3738", "Effective trials:"),
     "docs/user-guide/cross-validation.md": ("CPCV combinations: 15",),
     "docs/user-guide/statistical-tests.md": (
