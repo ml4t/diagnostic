@@ -2,6 +2,11 @@ name: Supported platform tests
 
 on:
   workflow_call:
+    inputs:
+      profile:
+        description: Routine or full release platform coverage
+        type: string
+        default: release
 
 permissions:
   contents: read
@@ -12,9 +17,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+      matrix: >-
+        ${{ fromJSON(inputs.profile == 'routine' &&
+          '{"include":[{"os":"ubuntu-latest","python-version":"3.12"},
+            {"os":"ubuntu-latest","python-version":"3.15"}]}' ||
+          '{"include":[{"os":"ubuntu-latest","python-version":"3.12"},
+            {"os":"ubuntu-latest","python-version":"3.13"},
+            {"os":"ubuntu-latest","python-version":"3.14"},
+            {"os":"ubuntu-latest","python-version":"3.15"},
+            {"os":"macos-latest","python-version":"3.12"},
+            {"os":"macos-latest","python-version":"3.13"},
+            {"os":"macos-latest","python-version":"3.14"},
+            {"os":"macos-latest","python-version":"3.15"},
+            {"os":"windows-latest","python-version":"3.12"},
+            {"os":"windows-latest","python-version":"3.13"},
+            {"os":"windows-latest","python-version":"3.14"},
+            {"os":"windows-latest","python-version":"3.15"}]}') }}
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -33,8 +51,30 @@ jobs:
         run: brew install libomp
       - name: Install dependencies
         run: uv sync --frozen --dev --extra ml --extra viz
+      - name: Run tests with coverage on the oldest Linux target
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: >-
+          uv run pytest tests/ -v --tb=short -x
+          --cov=ml4t.diagnostic --cov-report=xml --cov-report=term-missing
+      - name: Upload coverage to Codecov
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./coverage.xml
+          fail_ci_if_error: false
+          verbose: true
       - name: Run tests
+        if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         run: uv run pytest tests/ -v --tb=short -x
+      - name: Run visualization tests with coverage gate
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: >-
+          uv run pytest tests/test_visualization/ -q -n 0
+          --cov=src/ml4t/diagnostic/visualization
+          --cov-report=term-missing --cov-fail-under=45
+      - name: Run seeded property tests
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: uv run pytest tests/test_property/ -v --hypothesis-seed=42 --hypothesis-profile=ci
       - name: Run all real PDF lifecycle and report tests
         run: >-
           uv run pytest -o addopts=
@@ -46,3 +86,13 @@ jobs:
           tests/test_visualization/test_trade_chart_text_layout.py
           tests/test_integration/test_cost_sensitivity_panel.py
           -v -s -n 0 --timeout 120 --tb=short
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: artifacts/qualified-dist
+      - name: Import the same qualified core wheel on this platform
+        shell: bash
+        run: |
+          wheel=$(find artifacts/qualified-dist -name '*.whl' -print -quit)
+          uv run --isolated --no-project --python "$UV_PYTHON" --with "$wheel" \
+            python -I -c "import importlib.util, runpy; assert importlib.util.find_spec('plotly') is None; runpy.run_path('scripts/import_smoke.py', run_name='__main__')"
