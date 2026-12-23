@@ -4,8 +4,11 @@ import importlib.util
 import re
 from pathlib import Path
 
+import pytest
+
 
 def test_missing_lock_hashes_are_a_scanner_error(tmp_path):
+    pytest.importorskip("pip_audit", reason="Scanner regression requires the developer audit tools")
     project = Path(__file__).resolve().parents[2]
     spec = importlib.util.spec_from_file_location(
         "audit_dependencies", project / "scripts/audit_dependencies.py"
