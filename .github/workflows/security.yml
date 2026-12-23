@@ -2,6 +2,12 @@ name: Dependency security
 
 on:
   workflow_call:
+    inputs:
+      baseline-sha:
+        description: Trusted pre-change commit for CI comparison; omit for strict release audits
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -25,6 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -33,24 +40,27 @@ jobs:
         with:
           version: ${{ matrix.python-version }}
       - name: Install audit tooling
+        id: tooling
         run: uv sync --frozen --dev
-      - name: Export release dependency graph
-        run: >-
-          uv export --quiet --frozen --all-extras --no-dev --no-emit-project
-          --output-file requirements-audit.txt
-      - name: Validate hashes and audit PyPI advisories
+      - name: Check out the shared dependency audit evaluator
+        if: inputs.baseline-sha != '' && inputs.baseline-sha != '0000000000000000000000000000000000000000'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 6a956c999a4e332f0d258cb474ffa841d74cd33e # Shared dependency audit policy
+          path: .ecosystem
+          persist-credentials: false
+      - name: Scan core, build, all-extras, and contributor dependency graphs
         id: pypi-audit
+        if: ${{ !cancelled() && steps.tooling.outcome == 'success' }}
+        shell: bash
+        env:
+          AUDIT_BASELINE_SHA: ${{ inputs.baseline-sha }}
         run: >-
-          uv run pip-audit --strict --require-hashes --disable-pip
-          --vulnerability-service pypi -r requirements-audit.txt
-      - name: Export contributor dependency graph
-        run: >-
-          uv export --quiet --frozen --all-extras --dev --no-emit-project
-          --output-file requirements-audit-contributor.txt
-      - name: Validate contributor hashes and audit PyPI advisories
-        run: >-
-          uv run --frozen pip-audit --strict --require-hashes --disable-pip
-          --vulnerability-service pypi -r requirements-audit-contributor.txt
+          uv run --no-sync python scripts/audit_dependencies.py
+          --output "$RUNNER_TEMP/dependency-audit"
+          --baseline-sha "$AUDIT_BASELINE_SHA"
+          --evaluator .ecosystem/scripts/dependency_audit.py
       - name: Advisory OSV audit
         if: >-
           ${{ !cancelled() && matrix.osv == true &&
@@ -59,15 +69,23 @@ jobs:
         shell: bash
         run: |
           set +e
-          uv run pip-audit --strict --require-hashes --disable-pip \
-            --vulnerability-service osv -r requirements-audit.txt 2>&1 | tee osv-audit.txt
+          uv run --no-sync pip-audit --strict --require-hashes --disable-pip \
+            --vulnerability-service osv -r "$RUNNER_TEMP/dependency-audit/candidate-release-requirements.txt" \
+            2>&1 | tee "$RUNNER_TEMP/dependency-audit/osv-audit.txt"
           audit_status=${PIPESTATUS[0]}
           {
             echo "### Advisory OSV audit"
             echo '```text'
-            sed -n '1,200p' osv-audit.txt
+            sed -n '1,200p' "$RUNNER_TEMP/dependency-audit/osv-audit.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if (( audit_status != 0 )); then
             echo "::warning title=OSV advisory audit::Review the OSV findings in the job summary"
           fi
+      - name: Retain complete audit reports and decisions
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-audit-${{ matrix.os }}-python-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/dependency-audit/
+          if-no-files-found: error

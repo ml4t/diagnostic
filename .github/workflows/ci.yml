@@ -188,7 +188,9 @@ jobs:
         with:
           version: "0.10.9"
       - run: uv python install 3.12
-      - run: uv build --out-dir artifacts/notebooks
+      - uses: ./.github/actions/build-locked
+        with:
+          out-dir: artifacts/notebooks
       - name: Execute all five originals without any Reloaded or producer runtime
         shell: bash
         env:
@@ -239,7 +241,9 @@ jobs:
         with:
           version: "0.10.9"
       - run: uv python install 3.12
-      - run: uv build --out-dir artifacts/producers
+      - uses: ./.github/actions/build-locked
+        with:
+          out-dir: artifacts/producers
       - name: Install browser for actual rendered report assertions
         run: uv run --isolated --no-project --python 3.12 --with playwright python -m playwright install --with-deps chromium
       - name: Run published Engineer and Backtest through the installed report package
@@ -285,6 +289,10 @@ jobs:
 
   security:
     uses: ./.github/workflows/security.yml
+    with:
+      baseline-sha: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha ||
+            github.event_name == 'push' && github.event.before || '' }}
 
   dependency-review:
     name: Dependency Review
@@ -455,7 +463,7 @@ jobs:
           version: "0.10.9"
       - run: uv python install ${{ env.PYTHON_VERSION }}
       - run: uv sync --frozen --dev
-      - run: uv build
+      - uses: ./.github/actions/build-locked
       - name: Record package version
         run: echo "PACKAGE_VERSION=$(uv run python -c 'from ml4t.diagnostic import __version__; print(__version__)')" >> "$GITHUB_ENV"
       - name: Check release artifacts

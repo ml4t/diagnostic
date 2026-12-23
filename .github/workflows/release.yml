@@ -113,7 +113,7 @@ jobs:
           version: "0.10.9"
       - run: uv python install ${{ env.PYTHON_VERSION }}
       - run: uv sync --frozen --dev --extra docs
-      - run: uv build
+      - uses: ./.github/actions/build-locked
       - name: Check release artifacts
         run: >-
           uv run --isolated --no-project --with packaging
