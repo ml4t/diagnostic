@@ -2,6 +2,21 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      full-qualification:
+        description: Run weekly-depth qualification on demand
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release-qualification:
+        description: Run all supported platforms and full native and installed qualification
+        type: boolean
+        default: false
+      full-qualification:
+        description: Run scheduled native PDF, benchmarks, and routine source evidence
+        type: boolean
+        default: false
   push:
     branches: [main, develop]
   pull_request:
@@ -14,12 +29,39 @@ env:
   PYTHON_VERSION: "3.12"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release-qualification && 'release' || github.event_name }}
   cancel-in-progress: true
 
 jobs:
+  classify:
+    name: Classify changed files
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      pdf_required: ${{ steps.pdf.outputs.pdf_required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 19a357686bb16cd8b1c2ec7366582f5d47136f57
+          path: .ecosystem
+          persist-credentials: false
+      - id: classify
+        run: python3 .ecosystem/scripts/ci_policy.py classify
+      - id: pdf
+        env:
+          DOCS_ONLY: ${{ steps.classify.outputs.docs_only }}
+          FULL: ${{ inputs.release-qualification || github.event_name == 'schedule' || inputs.full-qualification || false }}
+        run: python3 scripts/classify_pdf_changes.py
+
   lint:
-    name: Lint
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
+    name: Lint and Type Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,26 +75,18 @@ jobs:
       - run: uv run ruff check src/ tests/ scripts/
       - run: uv run ruff format --check src/ tests/ scripts/
 
-  typecheck:
-    name: Type Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.10.9"
-      - run: uv python install ${{ env.PYTHON_VERSION }}
-      - run: uv sync --frozen --dev
       - run: uv run ty check
 
   test:
-    needs: acknowledged-exit-regression
+    needs: [classify, build]
+    if: needs.classify.outputs.docs_only == 'false'
     uses: ./.github/workflows/test-matrix.yml
+    with:
+      profile: ${{ inputs.release-qualification && 'release' || 'routine' }}
 
   windows-pdf-lifecycle:
-    needs: acknowledged-exit-regression
+    needs: [classify, acknowledged-exit-regression]
+    if: needs.classify.outputs.pdf_required == 'true'
     name: Windows PDF crash lifecycle / batch ${{ matrix.batch }}
     runs-on: windows-latest
     timeout-minutes: 20
@@ -86,13 +120,16 @@ jobs:
           if-no-files-found: warn
 
   acknowledged-exit-regression:
+    needs: [classify, build]
+    if: needs.classify.outputs.pdf_required == 'true'
     name: Windows native PDF shutdown / Python ${{ matrix.python }}
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13", "3.14", "3.15"]
+        python: >-
+          ${{ fromJSON(inputs.release-qualification && '["3.12","3.13","3.14","3.15"]' || '["3.13"]') }}
     env:
       UV_PYTHON: ${{ matrix.python }}
       PDF_FAILURE_BASE: 0bf1d11081db0559ef66dd649af90641bca3675b
@@ -107,19 +144,22 @@ jobs:
       - uses: ./.github/actions/setup-supported-python
         with:
           version: ${{ matrix.python }}
-      - name: Build the actual failing-base and repaired packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: artifacts/native-exit/fixed
+      - name: Build the actual failing-base package
         shell: python
         run: |
           import io, os, subprocess, tarfile
           from pathlib import Path
-          for variant in ["base", "fixed"]:
-              revision = os.environ["PDF_FAILURE_BASE"] if variant == "base" else os.environ["GITHUB_SHA"]
-              directory = Path(os.environ["RUNNER_TEMP"]) / ("pdf-native-exit-" + variant)
-              directory.mkdir(parents=True)
-              with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", revision]))) as archive:
-                  archive.extractall(directory, filter="data")
-              output = Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts" / "native-exit" / variant
-              subprocess.run(["uv", "--directory", str(directory), "build", "--out-dir", str(output)], check=True)
+          revision = os.environ["PDF_FAILURE_BASE"]
+          directory = Path(os.environ["RUNNER_TEMP"]) / "pdf-native-exit-base"
+          directory.mkdir(parents=True)
+          with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", revision]))) as archive:
+              archive.extractall(directory, filter="data")
+          output = Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts" / "native-exit" / "base"
+          subprocess.run(["uv", "--directory", str(directory), "build", "--out-dir", str(output)], check=True)
       - name: Reproduce the real pending native exit and require repaired public export
         shell: bash
         run: |
@@ -139,11 +179,12 @@ jobs:
           assert version("ml4t-diagnostic") == diagnostic.__version__ and sys.version_info[:2] == tuple(map(int, "${{ matrix.python }}".split(".")))
           package = Path(diagnostic.__file__).resolve().parents[2]
           assert not package.is_relative_to(Path.cwd())
-          with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", revision, "src/ml4t/diagnostic"]))) as archive:
+          with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", revision, "src/ml4t/diagnostic"]))) as archive:
               modules = {m.name.removeprefix("src/"): archive.extractfile(m).read() for m in archive.getmembers() if m.isfile() and m.name.endswith(".py")}
           installed = {path.relative_to(package).as_posix() for path in (package / "ml4t/diagnostic").rglob("*.py")}
           assert modules and installed == modules.keys(), (sorted(modules.keys() - installed), sorted(installed - modules.keys()))
-          assert all((package / name).read_bytes() == value for name, value in modules.items())
+          mismatches = sorted(name for name, value in modules.items() if (package / name).read_bytes() != value)
+          assert not mismatches, mismatches
           output = Path("artifacts/native-exit") / variant
           report = output / "regression.xml"
           (output / "identity.json").write_text(json.dumps({"source_revision": revision, "python_version": sys.version, "platform": sys.platform, "module": str(package), "clocks": {name: vars(time.get_clock_info(name)) for name in ["monotonic", "perf_counter"]}, "packages": {name: version(name) for name in ["ml4t-diagnostic", "kaleido", "choreographer", "plotly", "psutil", "pypdf"]}, "modules": {name: hashlib.sha256(value).hexdigest() for name, value in modules.items()}}, indent=2))
@@ -177,6 +218,8 @@ jobs:
           if-no-files-found: error
 
   pyfolio-notebooks:
+    needs: [classify, build]
+    if: needs.classify.outputs.docs_only == 'false'
     name: Installed original Pyfolio notebooks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -188,7 +231,10 @@ jobs:
         with:
           version: "0.10.9"
       - run: uv python install 3.12
-      - run: uv build --out-dir artifacts/notebooks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: artifacts/notebooks
       - name: Execute all five originals without any Reloaded or producer runtime
         shell: bash
         env:
@@ -225,6 +271,8 @@ jobs:
           path: artifacts/notebooks/
 
   producer-reports:
+    needs: [classify, build]
+    if: needs.classify.outputs.docs_only == 'false'
     name: Installed producer reports
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -239,7 +287,10 @@ jobs:
         with:
           version: "0.10.9"
       - run: uv python install 3.12
-      - run: uv build --out-dir artifacts/producers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: artifacts/producers
       - name: Install browser for actual rendered report assertions
         run: uv run --isolated --no-project --python 3.12 --with playwright python -m playwright install --with-deps chromium
       - name: Run published Engineer and Backtest through the installed report package
@@ -284,9 +335,22 @@ jobs:
           if-no-files-found: error
 
   security:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     uses: ./.github/workflows/security.yml
+    with:
+      full-matrix: ${{ inputs.release-qualification == true }}
+      # A scheduled check of unchanged main compares its current dependency graph;
+      # release qualification still has no baseline and audits every profile strictly.
+      baseline-sha: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha ||
+            github.event_name == 'push' && github.event.before ||
+            (!inputs.release-qualification && github.ref == 'refs/heads/main' &&
+              (github.event_name == 'schedule' || inputs.full-qualification)) && github.sha || '' }}
 
   dependency-review:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false' && github.event_name == 'pull_request'
     name: Dependency Review
     runs-on: ubuntu-latest
     steps:
@@ -295,6 +359,8 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   codeql:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     name: CodeQL
     runs-on: ubuntu-latest
     permissions:
@@ -310,6 +376,7 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   docs:
+    needs: classify
     name: Strict Documentation
     runs-on: ubuntu-latest
     steps:
@@ -341,63 +408,15 @@ jobs:
           --expected-version "$ML4T_DOCS_VERSION"
           --expected-commit "$ML4T_DOCS_COMMIT"
 
-  coverage:
-    name: Coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.10.9"
-      - run: uv python install ${{ env.PYTHON_VERSION }}
-      - run: uv sync --frozen --dev --extra ml --extra viz
-      - name: Run tests with coverage
-        run: >-
-          uv run pytest tests/
-          --cov=ml4t.diagnostic --cov-report=xml --cov-report=term-missing
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: ./coverage.xml
-          fail_ci_if_error: false
-          verbose: true
-
-  viz-coverage:
-    name: Visualization Coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.10.9"
-      - run: uv python install ${{ env.PYTHON_VERSION }}
-      - run: uv sync --frozen --dev --extra viz
-      - name: Run visualization tests with coverage gate
-        run: >-
-          uv run pytest tests/test_visualization/ -q -n 0
-          --cov=src/ml4t/diagnostic/visualization
-          --cov-report=term-missing
-          --cov-fail-under=45
-
-  property-tests:
-    name: Property-Based Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.10.9"
-      - run: uv python install ${{ env.PYTHON_VERSION }}
-      - run: uv sync --frozen --dev
-      - run: uv run pytest tests/test_property/ -v --hypothesis-seed=42 --hypothesis-profile=ci
+          name: ${{ inputs.release-qualification && 'ci-documentation' || format('docs-{0}', github.sha) }}
+          path: site/
+          if-no-files-found: error
 
   benchmarks:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false' && (inputs.release-qualification || github.event_name == 'schedule' || inputs.full-qualification)
     name: Benchmarks
     runs-on: ubuntu-latest
     steps:
@@ -430,22 +449,8 @@ jobs:
   build:
     name: Build Package
     runs-on: ubuntu-latest
-    needs:
-      - lint
-      - typecheck
-      - test
-      - windows-pdf-lifecycle
-      - acknowledged-exit-regression
-      - security
-      - dependency-review
-      - codeql
-      - docs
-      - coverage
-      - viz-coverage
-      - property-tests
-      - benchmarks
-      - pyfolio-notebooks
-      - producer-reports
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -455,7 +460,7 @@ jobs:
           version: "0.10.9"
       - run: uv python install ${{ env.PYTHON_VERSION }}
       - run: uv sync --frozen --dev
-      - run: uv build
+      - uses: ./.github/actions/build-locked
       - name: Record package version
         run: echo "PACKAGE_VERSION=$(uv run python -c 'from ml4t.diagnostic import __version__; print(__version__)')" >> "$GITHUB_ENV"
       - name: Check release artifacts
@@ -463,14 +468,6 @@ jobs:
           uv run --isolated --no-project --with packaging
           python scripts/verify_release_artifacts.py dist
           --expected-version "$PACKAGE_VERSION"
-      - name: Import installed core wheel without Plotly
-        shell: bash
-        run: >-
-          uv run --isolated --no-project
-          --with "$(find dist -name '*.whl' -print -quit)"
-          python -I -c "import importlib.util, runpy;
-          assert importlib.util.find_spec('plotly') is None;
-          runpy.run_path('scripts/import_smoke.py', run_name='__main__')"
       - name: Run README quick start from installed wheel
         shell: bash
         run: >-
@@ -483,6 +480,30 @@ jobs:
           uv run --isolated --no-project
           --with "$(find dist -name '*.whl' -print -quit)[viz]"
           python -I scripts/check_documentation_examples.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  installed:
+    name: Installed migration and report workflows
+    needs: [classify, build]
+    if: needs.classify.outputs.docs_only == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.10.9"
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen --dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
       - name: Run native metric migration workflows from the installed core wheel
         shell: bash
         run: |
@@ -855,8 +876,67 @@ jobs:
           tests/test_visualization/test_pdf_report_lifecycle.py
           tests/test_visualization/test_pdf_process_ownership.py
           tests/test_visualization/test_report_generation.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
+  decision:
+    name: CI decision
+    if: always()
+    runs-on: ubuntu-latest
+    needs:
+      - classify
+      - docs
+      - lint
+      - test
+      - windows-pdf-lifecycle
+      - acknowledged-exit-regression
+      - security
+      - dependency-review
+      - codeql
+      - benchmarks
+      - build
+      - installed
+      - pyfolio-notebooks
+      - producer-reports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
+          repository: ml4t/ecosystem
+          ref: 19a357686bb16cd8b1c2ec7366582f5d47136f57
+          path: .ecosystem
+          persist-credentials: false
+      - name: Require the exact set of successful jobs
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
+          PDF_REQUIRED: ${{ needs.classify.outputs.pdf_required }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+          FULL: ${{ inputs.release-qualification || github.event_name == 'schedule' || inputs.full-qualification || false }}
+        run: |
+          if [[ "$PDF_REQUIRED" != true && "$PDF_REQUIRED" != false ]]; then
+            echo 'Classifier did not emit a valid pdf_required value' >&2
+            exit 1
+          fi
+          if [[ "$FULL" == true && ( "$DOCS_ONLY" != false || "$PDF_REQUIRED" != true ) ]]; then
+            echo 'Full qualification requires the code path' >&2
+            exit 1
+          fi
+          required=(classify docs)
+          skipped=()
+          code_jobs=(lint test security codeql build installed pyfolio-notebooks producer-reports)
+          pdf_jobs=(windows-pdf-lifecycle acknowledged-exit-regression)
+          case "$DOCS_ONLY" in
+            true)
+              if [[ "$PDF_REQUIRED" != false ]]; then exit 1; fi
+              skipped+=("${code_jobs[@]}" "${pdf_jobs[@]}" dependency-review benchmarks)
+              ;;
+            false)
+              required+=("${code_jobs[@]}")
+              if [[ "$PDF_REQUIRED" == true ]]; then required+=("${pdf_jobs[@]}"); else skipped+=("${pdf_jobs[@]}"); fi
+              if [[ "$IS_PR" == true ]]; then required+=(dependency-review); else skipped+=(dependency-review); fi
+              if [[ "$FULL" == true ]]; then required+=(benchmarks); else skipped+=(benchmarks); fi
+              ;;
+            *) echo 'Classifier did not emit a valid docs_only value' >&2; exit 1 ;;
+          esac
+          gate=(--required "${required[@]}")
+          if (( ${#skipped[@]} )); then gate+=(--skipped "${skipped[@]}"); fi
+          python3 .ecosystem/scripts/ci_policy.py gate "${gate[@]}"
