@@ -45,9 +45,11 @@ pre-commit run --all-files
 ```
 
 Default pytest selection covers source checks. The `native_browser` integration checks run
-serially in every supported platform cell defined by
-[the native test workflow](.github/workflows/test-matrix.yml); that stage is also required
-when qualifying reports.
+serially in each selected cell of [the native test workflow](.github/workflows/test-matrix.yml).
+[CI](.github/workflows/ci.yml) runs strict documentation for prose-only changes, Linux on the
+oldest and newest supported Python for code changes, with Windows PDF checks for renderer-related changes. Weekly CI
+covers all supported Linux Python versions and one Windows and macOS version. Release
+qualification retains the complete supported platform matrix and shared installed qualification.
 
 ## Notes
 

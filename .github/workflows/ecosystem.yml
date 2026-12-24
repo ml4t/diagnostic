@@ -1,10 +1,9 @@
 name: Ecosystem qualification
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 3'
 
 permissions:
   contents: read
@@ -17,6 +16,16 @@ jobs:
   qualification:
     permissions:
       contents: read
-    uses: ml4t/ecosystem/.github/workflows/qualify-library.yml@544ca34d5f3d22f6b6094c093fbfdb460b2387ea # Stable Python 3.15 qualification
+    uses: ml4t/ecosystem/.github/workflows/qualify-library.yml@19a357686bb16cd8b1c2ec7366582f5d47136f57 # Shared weekly qualification
     with:
       import-package: ml4t.diagnostic
+      profile: weekly
+
+  weekly-native:
+    name: Scheduled native and installed Diagnostic checks
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      full-qualification: true
