@@ -151,7 +151,7 @@ It follows by rescaling the empirical bound in Theorem 3.3 of
 [Mohri, Rostamizadeh and Talwalkar (2018)](https://cs.nyu.edu/~mohri/mlbook/)
 from `[0,1]` to `[-kappa,kappa]`; the
 [author's lecture, slides 6-9](https://cs.nyu.edu/~mohri/mls/ml_learning_with_infinite_hypothesis_sets.pdf)
-gives the bound and derivation. [Hoeffding (1963), Theorem 1](https://www.cs.rpi.edu/academics/courses/spring06/random/hoefding.pdf)
+gives the bound and derivation. [Hoeffding (1963), Theorem 1](https://userpages.cs.umbc.edu/lomonaco/f08/643/hwk643/Hoeffding.pdf)
 requires population ranges for the independent summands. Small observed means do not supply those ranges.
 Serial dependence, overlapping return horizons, and an unaccounted adaptive strategy class
 invalidate the IID/fixed-class argument. This function does not correct those violations.

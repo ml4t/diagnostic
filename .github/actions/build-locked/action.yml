@@ -1,0 +1,18 @@
+name: Build with locked backend dependencies
+description: Build source and wheel with the same hashed build graph audited by security CI
+inputs:
+  out-dir:
+    description: Distribution output directory
+    required: false
+    default: dist
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUILD_OUTPUT: ${{ inputs.out-dir }}
+      run: |
+        uv export --quiet --frozen --only-group build --no-emit-project \
+          --output-file "$RUNNER_TEMP/diagnostic-build-constraints.txt"
+        uv build --build-constraints "$RUNNER_TEMP/diagnostic-build-constraints.txt" \
+          --require-hashes --out-dir "$BUILD_OUTPUT"
