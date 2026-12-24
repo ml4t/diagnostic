@@ -382,7 +382,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.9"
-      - run: uv build --out-dir artifacts/canonical
+      - uses: ./.github/actions/build-locked
+        with:
+          out-dir: artifacts/canonical
       - name: Verify both canonical artifact metadata envelopes
         run: >-
           uv run --isolated --no-project --with packaging
