@@ -202,18 +202,19 @@ def test_offline_search_comparison_and_linked_window(tmp_path):
         inspect_backtest(ledger, pnl_currency="USD", title="Dollars", output_dir=tmp_path)
         page.goto((tmp_path / "index.html").as_uri())
         page.get_by_text("Dollars", exact=True).click()
-        page.locator('[data-target="sessions"]').click()
-        page.wait_for_selector(".workspace-panel.is-active .barlayer")
-        traces = page.locator(".workspace-panel.is-active .js-plotly-plot").first.evaluate(
-            "plot => plot.data.map(t => [t.name,t.y])"
-        )
-        assert traces == [
-            ["Net by session", [-9, 0, 13]],
-            ["Gross", [-7, 0, 12]],
-            ["Idle", [None, 0, None]],
+        page.wait_for_selector("#daily .barlayer")
+        assert page.locator("#daily").evaluate("plot => plot.data[0].y") == [-9, 0, 13]
+        assert page.locator("#dd").evaluate("plot => plot.data[0].y") == [-9, -9, 0]
+        assert page.locator("#session-rows td").all_text_contents() == [
+            "Dollars",
+            "-9.00",
+            "-7.00",
+            "2.00",
+            "Active",
         ]
-        assert page.get_by_label("Chart start").input_value() == "2025-01-02"
-        assert page.get_by_label("Chart end").input_value() == "2025-01-07"
+        page.get_by_role("button", name="Next", exact=True).click()
+        assert page.locator("#session-rows td").last.inner_text() == "Idle"
+        assert "positions" in page.locator("#missing").inner_text()
         browser.close()
     assert not errors
 

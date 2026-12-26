@@ -18,6 +18,7 @@ def _cell(value: float | None, fmt: str) -> str:
 
 
 def _index(directory: Path, incoming: Path) -> str:
+    from .session_report import comparison_series, explorer
     from .tearsheet import _plotly_js_tag
 
     rows = []
@@ -40,27 +41,26 @@ def _index(directory: Path, incoming: Path) -> str:
         )
         checkbox = ""
         currency = escape(item.get("currency", ""))
+        if dates and (currency or "returns" in item):
+            checkbox = f'<input type="checkbox" aria-label="Compare {name}" value="{len(traces)}">'
+            traces.append(comparison_series(item, file.stem))
+        elif dates:
+            description += " · Regenerate to compare"
         if currency:
             net = _cell(item["cumulative_pnl"][-1], ",.2f")
             loss = _cell(abs(item["max_drawdown"]), ",.2f")
-            rows.append(f"""<tr><td></td><td><a href="{file.stem}.html">{name}</a>
+            rows.append(f"""<tr><td>{checkbox}</td><td><a href="{file.stem}.html">{name}</a>
             <small>{description}</small></td><td>{sample}<small>{len(dates):,} sessions</small></td>
             <td>{currency} {net}</td><td>N/A</td><td>N/A</td><td>{currency} {loss}</td></tr>""")
             continue
-        if dates:
-            checkbox = f'<input type="checkbox" aria-label="Compare {name}" value="{len(traces)}">'
-            traces.append(
-                {"x": dates, "y": item["growth"], "name": name, "type": "scatter", "mode": "lines"}
-            )
         rows.append(f"""<tr><td>{checkbox}</td><td><a href="{file.stem}.html">{name}</a>
         <small>{description}</small></td><td>{sample}<small>{len(dates):,} periods</small></td>
         <td>{_cell(item["total_return"], ".2%")}</td><td>{_cell(item["cagr"], ".2%")}</td>
         <td>{_cell(item["sharpe_ratio"], ".2f")}</td><td>{_cell(item["max_drawdown"], ".2%")}</td>
         </tr>""")
-    data = json.dumps(traces, allow_nan=False).replace("<", r"\u003c")
     return (
         _PAGE.replace("<!--plotly-->", _plotly_js_tag(bool(traces)))
-        .replace("/*series*/", data)
+        .replace("<!--explorer-->", explorer(traces, catalog=True))
         .replace("<!--rows-->", "".join(rows))
     )
 
@@ -165,31 +165,44 @@ td:nth-child(-n+3),th:nth-child(-n+3){text-align:left}
 input[type=search]{padding:.8em;border-radius:6px;border:1px solid #a1b5c3;font:inherit}
 input[type=checkbox]{accent-color:#006d77;width:18px;height:18px}a{color:#006374;font-weight:600}
 small{display:block;color:#52697c}#chart{margin-top:1rem}tr:hover{background:#eff9fa}
+td a,#compare td:first-child{white-space:normal;display:block;min-width:12rem;max-width:25rem;overflow-wrap:anywhere}
+#compare td:first-child{display:table-cell}
 </style></head><body>
 <small>ML4T DIAGNOSTIC / LOCAL REPORTS</small>
 <header><h1>Backtests</h1><input type="search" placeholder="Find a strategy or date" aria-label="Search backtests"></header>
-<p>Open a run or select strategies to compare. Each curve starts from its own initial capital.
-Statistics use each full sample. Drawdown shows loss magnitude.</p>
+<p>Open a report or select runs to compare. The first selection sets the reference. This table shows full samples
+and loss magnitudes. The comparison uses only shared observations.</p>
 <main><table><thead><tr><th>Plot</th><th>Strategy</th><th>Sample</th><th>Return / net P&amp;L</th><th>CAGR</th>
 <th>Sharpe</th><th>Max drawdown</th></tr></thead>
-<tbody><!--rows--></tbody></table></main>
-<p id="empty" hidden>No matching runs.</p><div id="chart" hidden></div>
+<tbody id="catalog"><!--rows--></tbody></table></main>
+<p id="empty" hidden>No matching runs.</p><!--explorer-->
 <script>
-const traces=/*series*/;
-const rows=Array.from(document.querySelectorAll("tbody tr"));
+const rows=Array.from(document.querySelectorAll("#catalog tr"));
 document.querySelector("input[type=search]").oninput=function(){
-    for (const row of rows) row.hidden=!row.innerText.toLowerCase().includes(this.value.trim().toLowerCase());
+    for (const row of rows) row.hidden=!row.textContent.toLowerCase().includes(this.value.trim().toLowerCase());
     document.getElementById("empty").hidden=rows.some(row=>!row.hidden);
 };
-document.querySelector("tbody").onchange=()=>{
-    const selected=Array.from(document.querySelectorAll("input:checked"),box=>traces[box.value]);
-    const chart=document.getElementById("chart");
-    chart.hidden=!selected.length;
-    if(selected.length) Plotly.react(chart,selected,{
-        title:{text:"Cumulative return since each run began"},height:420,
-        hovermode:"x unified",xaxis:{type:"date"},yaxis:{tickformat:".2~%"},
-        legend:{orientation:"h",y:-.2}
-    },{responsive:true,displaylogo:false});
+const el=id=>document.getElementById(id);
+const chosen=new Set();
+function compare(){ sessionExplorer(Array.from(chosen,i=>traces[i])); }
+el("catalog").onchange=event=>{
+    const box=event.target;
+    if(box.checked)chosen.add(box.value);
+    else chosen.delete(box.value);
+    const ids=Array.from(chosen,i=>traces[i].id);
+    location.hash=ids.length?"compare="+ids.join(","):"";
+    compare();
 };
+function restore(){
+    const ids=new URLSearchParams(location.hash.slice(1)).get("compare")?.split(",")||[];
+    chosen.clear();
+    for(const id of ids){
+        const index=traces.findIndex(r=>r.id===id);
+        if(index>=0) chosen.add(String(index));
+    }
+    for(const box of document.querySelectorAll("#catalog input")) box.checked=chosen.has(box.value);
+    compare();
+}
+restore();
 </script></body></html>"""
 )

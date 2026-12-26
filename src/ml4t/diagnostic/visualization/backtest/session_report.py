@@ -1,141 +1,109 @@
-"""Currency-denominated views of a completed session ledger."""
+"""Shared offline session drill-down for individual runs and the local catalog."""
 
 from __future__ import annotations
 
-import math
+import json
 from datetime import date
 from html import escape
+from pathlib import Path
 from typing import Any
 
-import plotly.graph_objects as go
-
-from .dashboard_model import (
-    BacktestDashboardModel,
-    BacktestSectionContent,
-    BacktestWorkspaceContent,
-    BacktestWorkspaceSpec,
-)
-from .interactive_controls import linked_date_range
-from .tearsheet import _figure_to_clean_html, _plotly_js_tag, _render_dashboard_shell
-from .template_system import HTML_TEMPLATE, TEARSHEET_CSS, TearsheetSection, get_template
+from .tearsheet import _plotly_js_tag
+from .template_system import HTML_TEMPLATE, TEARSHEET_CSS
 
 
-def _summary(record: dict[str, Any]) -> str:
-    values = {
-        "Net P&L": record["cumulative_pnl"][-1],
-        "Deepest drawdown": record["max_drawdown"],
-        "Worst session": min(record["net"]),
+def comparison_series(item: dict[str, Any], key: str) -> dict[str, Any]:
+    """Keep optional evidence attached to its original run and observation order."""
+    currency = item.get("currency", "")
+    columns = ("gross", "cost", "positions", "orders", "filled_orders", "idle")
+    return {
+        "id": key,
+        "dates": item["dates"],
+        "name": item["title"],
+        "values": item["net" if currency else "returns"],
+        "currency": currency,
+        "scale": item.get("periods_per_year"),
+        **{k: item[k] for k in columns if k in item},
     }
-    for key, name in (("gross", "Gross P&L"), ("cost", "Net costs")):
-        if key in record:
-            values[name] = math.fsum(record[key])
-    cards = "".join(
-        f'<div class="executive-kpi"><span class="executive-kpi-label">{name}</span>'
-        f'<span class="executive-kpi-value">{value:,.2f}</span></div>'
-        for name, value in values.items()
-    )
-    return f'<div class="executive-strip">{cards}</div>'
 
 
-def _chart(record: dict[str, Any], key: str, name: str, color: str) -> str:
-    dates = record["dates"]
-    fig = go.Figure()
-    if key in {"net", "cost"}:
-        fig.add_bar(x=dates, y=record[key], name=name, marker_color=color)
-        if key == "net" and "gross" in record:
-            fig.add_scatter(
-                x=dates,
-                y=record["gross"],
-                name="Gross",
-                mode="markers",
-                marker={"color": "#00847b", "size": 6},
-            )
-        if key == "net" and "idle" in record:
-            fig.add_scatter(
-                x=dates,
-                y=[0 if idle else None for idle in record["idle"]],
-                name="Idle",
-                mode="markers",
-                marker={"symbol": "x", "color": "#835721"},
-            )
-        fig.update_layout(legend={"orientation": "h", "y": -0.3})
-    else:
-        fig.add_scatter(
-            x=dates,
-            y=record[key],
-            name=name,
-            line_color=color,
-            mode="lines+markers",
-            marker_size=4,
-            fill="tozeroy" if key == "drawdown" else None,
-        )
-    fig.update_layout(
-        height=300,
-        margin={"l": 30, "r": 25, "t": 40, "b": 30},
-        template="plotly_white",
-        title={"text": name, "font_size": 16},
-        hovermode="x unified",
-        hoverlabel_namelength=-1,
-        yaxis={"title": record["currency"], "tickformat": ",.2f", "automargin": True},
-        xaxis={
-            "type": "date",
-            "hoverformat": "%Y-%m-%d",
-            "tickformat": "%d %b %Y",
-            "automargin": True,
-        },
-    )
-    return f'<div class="chart-container">{_figure_to_clean_html(fig)}</div>'
+def explorer(series: list[dict[str, Any]], *, catalog: bool = False) -> str:
+    data = json.dumps(series, allow_nan=False).replace("<", r"\u003c")
+    script = Path(__file__).with_name("session_explorer.js").read_text(encoding="utf-8")
+    action = "" if catalog else "sessionExplorer(traces);"
+    return _EXPLORER + f"<script>{script}\nconst traces={data};{action}</script>"
 
 
 def session_report(record: dict[str, Any]) -> str:
     """Render observed currency amounts in the standard offline report shell."""
-    dates = record["dates"]
-    subtitle = (
-        f"{record['currency']} · {len(dates):,} observed sessions · {dates[0]} to {dates[-1]}"
-    )
-    if "idle" in record:
-        subtitle += f" · {sum(record['idle']):,} idle"
     note = "Drawdown starts from zero. Missing dates are excluded. No capital assumed."
     if "cost" not in record:
         note += " " + " ".join(escape(n) for n in record["notes"])
     else:
         note += " Costs are included in net P&L. Negative costs represent savings."
-    panels = [
-        (
-            "performance",
-            "Performance",
-            [
-                ("cumulative_pnl", "Cumulative net P&L", "#006d77"),
-                ("drawdown", "Drawdown from peak", "#bb4d36"),
-            ],
-        ),
-        ("sessions", "Session P&L", [("net", "Net by session", "#285979")]),
-    ]
-    if "cost" in record:
-        panels[1][2].append(("cost", "Costs by session", "#ac6426"))
-    dashboard = BacktestDashboardModel()
-    for ident, label, charts in panels:
-        workspace = BacktestWorkspaceContent(BacktestWorkspaceSpec(ident, label))
-        for key, name, color in charts:
-            workspace.sections.append(
-                BacktestSectionContent(
-                    TearsheetSection(key, name), _chart(record, key, name, color)
-                )
-            )
-        dashboard.workspaces.append(workspace)
-    shell = _render_dashboard_shell(get_template("full"), dashboard)
-    selector = linked_date_range(dates[0], dates[-1]) if len(dates) > 1 else ""
     title = escape(record["title"])
     return HTML_TEMPLATE.format(
         theme="light",
         document_title=title,
         title=title,
-        subtitle=subtitle,
+        subtitle=note,
         timestamp=date.today().isoformat(),
         css=TEARSHEET_CSS,
         plotly_js=_plotly_js_tag(True),
-        sections_html=_summary(record)
-        + f'<p style="padding:8px 16px">{note}</p>'
-        + selector
-        + shell,
+        sections_html=explorer([comparison_series(record, "")]),
     )
+
+
+_EXPLORER = """
+<style>
+#compare{padding:1rem;background:white;color:#17354d;border-radius:12px;min-width:0}
+#compare [hidden]{display:none}
+#compare .controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+#compare input,#compare select,#compare button{padding:.45rem;border-radius:5px;
+border:1px solid #abc1cb;color:inherit;background:white;font:inherit;max-width:100%}
+#compare button{cursor:pointer}#compare button:disabled{opacity:.45}
+#compare #reset{background:#17354d;color:white}
+#compare .scroll{overflow:auto;background:white;border-radius:8px}
+#compare table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+#compare th,#compare td{text-align:right;padding:.6rem;border-bottom:1px solid #dce4ec}
+#compare th{background:#17354d;color:white;font-size:.85rem}
+#compare td:first-child,#compare th:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:7em}
+#compare p{margin:.6rem 0;color:#52697c}
+#compare .day{background:#f2f6fa;border-radius:10px;padding:1rem}
+#compare #gap{font-weight:600;color:#17354d}
+#compare #scale-note{font-size:.9rem}
+@media(max-width:760px){
+#compare .scroll table,#compare tbody,#compare tr{display:block}
+#compare thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#compare td{display:flex;justify-content:space-between;gap:.5rem;padding:.35rem .5rem}
+#compare td:first-child{background:#17354d;color:white;font-weight:600}
+#compare td:not(:first-child)::before{content:attr(data-label);color:#52697c}
+#compare .day{padding:.6rem}
+}
+</style>
+<section id="compare" hidden>
+<div class="controls"><label><span id="from-caption">From</span> <input id="from" type="date"></label>
+<label>Through <input id="through" type="date"></label><button id="reset">Reset view</button></div>
+<p id="coverage" role="status"></p>
+<div id="detail" hidden>
+<div class="scroll"><table>
+<thead><tr><th>Run</th><th>Total</th><th id="difference">Difference vs first</th><th>Deepest drawdown</th><th id="unmatched">Unmatched</th></tr></thead>
+<tbody id="common-rows"></tbody></table></div>
+<div id="chart"></div><div id="dd"></div>
+<div class="day">
+<div class="controls"><label>Inspect session <select id="session"></select></label>
+<label id="focus-label">Inspect run <select id="focus"></select></label>
+<button id="prev">Previous</button><button id="next">Next</button>
+<button id="inspect-worst">Worst session</button><button id="shortfall">Largest shortfall</button></div>
+<p id="gap" role="status"></p>
+<div class="scroll"><table><thead><tr><th>Run</th><th id="col-net">Net</th>
+<th id="col-gross">Gross</th><th id="col-cost">Cost</th><th id="col-positions">Positions</th>
+<th id="col-orders">Orders</th><th id="col-filled_orders">Filled orders</th>
+<th id="col-idle">Activity</th></tr></thead>
+<tbody id="session-rows"></tbody></table></div>
+<div id="daily"></div>
+<div class="controls"><label><input type="checkbox" id="scale"> Full scale</label>
+<span id="scale-note"></span></div>
+<p>Click a point or bar to inspect its session.</p><p id="missing"></p>
+</div></div></section>
+"""

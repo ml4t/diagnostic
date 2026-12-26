@@ -87,6 +87,22 @@ def session_record(
         "drawdown": drawdown.tolist(),
         "max_drawdown": depth,
     }
+    for key in ("positions", "orders", "filled_orders"):
+        if key in source:
+            counts = source[key]
+            if (
+                not counts.dtype.is_numeric()
+                or counts.null_count()
+                or not (counts.is_finite() & (counts >= 0) & (counts == counts.floor())).all()
+            ):
+                raise ValueError(f"Expected nonnegative integer counts for {key}")
+            record[key] = counts.cast(pl.Int64).to_list()
+    if (
+        "filled_orders" in source
+        and "orders" in source
+        and (source["filled_orders"] > source["orders"]).any()
+    ):
+        raise ValueError("filled_orders cannot exceed orders")
     if "idle" in source:
         record["idle"] = idle.to_list()
     return record
