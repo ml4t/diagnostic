@@ -76,6 +76,9 @@ from .evaluation.causality import (
 # ValidatedCrossValidation - combines CPCV + DSR in one step
 from .evaluation.validated_cv import ValidatedCrossValidation
 
+# Backtest inspection
+from .inspection import inspect_backtest
+
 # Data quality integration
 from .integration.data_contract import (
     AnomalyType,
@@ -125,6 +128,7 @@ __all__ = [
     "SelectionReport",
     # Signal Analysis
     "analyze_signal",
+    "inspect_backtest",
     "analyze_prepared_signal",
     "SignalResult",
     # Cross-sectional feature profiles

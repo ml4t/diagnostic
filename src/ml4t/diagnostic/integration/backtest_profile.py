@@ -78,6 +78,8 @@ class BacktestProfile:
     strategy_metadata_override: dict[str, Any] | None = None
     data_sources: dict[str, str] = field(default_factory=dict)
     annualization_factor: int | None = None
+    returns_override: pl.Series | None = None
+    unpriced_fills: pl.DataFrame | None = None
     _performance_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _edge_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _activity_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
@@ -129,7 +131,16 @@ class BacktestProfile:
     @property
     def equity_df(self) -> pl.DataFrame:
         """Return the raw equity surface."""
-        return self.result.to_equity_dataframe()
+        equity = self.result.to_equity_dataframe()
+        if self.returns_override is not None:
+            from ml4t.diagnostic.metrics.risk_adjusted import _drawdown_from_wealth
+
+            wealth = (1 + self.returns_override).cum_prod()
+            return equity.with_columns(
+                (wealth - 1).alias("cumulative_return"),
+                pl.Series("drawdown", _drawdown_from_wealth(wealth.to_numpy())),
+            )
+        return equity
 
     @property
     def predictions_df(self) -> pl.DataFrame:
@@ -227,6 +238,13 @@ class BacktestProfile:
                 if timestamp_col is None:
                     self._prediction_trades_cache = pl.DataFrame()
                 else:
+                    if predictions_df.schema[timestamp_col] == pl.Date:
+                        # A session label alone cannot establish intraday signal availability.
+                        self._prediction_trades_cache = pl.DataFrame()
+                        return self._prediction_trades_cache
+                    trades_df, predictions_df = _align_timestamp_precision(
+                        trades_df, predictions_df, timestamp_col
+                    )
                     asset_col = "asset" if "asset" in predictions_df.columns else None
                     try:
                         self._prediction_trades_cache = enrich_trades_with_signals(
@@ -249,6 +267,10 @@ class BacktestProfile:
     @property
     def daily_returns(self) -> pl.Series:
         """Return producer observations with None, otherwise calendar-aggregated returns."""
+        if self.returns_override is not None:
+            return self.returns_override
+        if not self.result.equity_curve:
+            return pl.Series("daily_return", [], dtype=pl.Float64)
         return _period_returns(self.result, self.resolved_calendar)
 
     @property
@@ -414,6 +436,26 @@ class BacktestProfile:
             summary.update(self.drawdown["metrics"])
             self._summary_cache = summary
         return self._summary_cache
+
+
+def _align_timestamp_precision(
+    trades: pl.DataFrame, predictions: pl.DataFrame, key: str
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Upcast as-of keys before Backtest aligns zones. Rounding down could leak future scores."""
+    left = trades.schema["entry_time"]
+    right = predictions.schema[key]
+    if (
+        not isinstance(left, pl.Datetime)
+        or not isinstance(right, pl.Datetime)
+        or left.time_unit == right.time_unit
+    ):
+        return trades, predictions
+    units = ("ms", "us", "ns")
+    precision = max((left.time_unit, right.time_unit), key=units.index)
+    return (
+        trades.with_columns(pl.col("entry_time", "exit_time").dt.cast_time_unit(precision)),
+        predictions.with_columns(pl.col(key).dt.cast_time_unit(precision)),
+    )
 
 
 def _period_returns(result: BacktestResult, calendar: str | None) -> pl.Series:

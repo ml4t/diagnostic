@@ -83,7 +83,11 @@ def test_undated_backtest_report_marks_calendar_panels_unavailable_instead_of_in
     )
     assert 'data-availability="missing-dates"' in html
     assert "Calendar returns unavailable" in html
-    assert "2000-01" not in html
+    # The embedded Plotly runtime has its own ISO parser fixtures dated 2000-01.
+    from plotly.offline import get_plotlyjs
+
+    report = html.replace(f"<script>{get_plotlyjs()}</script>", "", 1)
+    assert "2000-01" not in report
 
 
 @pytest.mark.parametrize("relative_count", [79, 81])
