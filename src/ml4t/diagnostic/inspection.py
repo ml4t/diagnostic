@@ -82,6 +82,7 @@ def inspect_backtest(
     *,
     output_dir: str | Path = "backtest-reports",
     title: str | None = None,
+    pnl_currency: str | None = None,
     calendar: str | CalendarUnset | None = UNSET_CALENDAR,
     periods_per_year: int | None = None,
     benchmark: Any = None,
@@ -99,6 +100,11 @@ def inspect_backtest(
     periods_per_year for non-daily returns. A missing component limits only
     dependent panels. An invalid present input remains an error.
 
+    For signed session amounts pass pnl_currency (for example "USD") and
+    a frame or CSV/Parquet file with session and net columns. Optional gross,
+    cost and boolean idle columns describe the same sessions. This mode
+    never annualizes amounts or infers a return series.
+
     signal_panel accepts a prepared Alphalens panel. factor_data supplies
     benchmark factors on the exact return clock. Use metrics for a trial-cohort
     DSR or prepared holdings attribution. Keep output_dir private.
@@ -113,6 +119,39 @@ def inspect_backtest(
     )
 
     path = Path(source).expanduser() if isinstance(source, (str, Path)) else None
+    if pnl_currency is not None:
+        import json
+
+        from ml4t.diagnostic.session_pnl import session_record
+        from ml4t.diagnostic.visualization.backtest.session_report import session_report
+
+        if (
+            any(
+                value is not None
+                for value in (
+                    periods_per_year,
+                    benchmark,
+                    signals_path,
+                    predictions_path,
+                    signal_panel,
+                    factor_data,
+                    metrics,
+                )
+            )
+            or calendar is not UNSET_CALENDAR
+        ):
+            raise ValueError(
+                "Currency inspection accepts observed sessions only. Omit return options."
+            )
+        record = session_record(source, pnl_currency, path, title)
+        identity = (
+            str(path.resolve()) + "|" + pnl_currency + "|" + (title or "")
+            if path
+            else json.dumps(record, allow_nan=False, sort_keys=True)
+        )
+        return publish_local(
+            Path(output_dir).expanduser().resolve(), identity, session_report(record), record
+        )
     if path is not None and path.is_file():
         source = pl.read_parquet(path)
     profile = None
@@ -195,7 +234,7 @@ def inspect_backtest(
         notes.append("Add aligned factor returns for factor attribution.")
     summary = _compute_portfolio_summary_metrics(returns, periods_per_year=scale)
     growth = _safe_cumprod(1 + returns.to_numpy()) - 1 if len(returns) else np.array([])
-    record: dict[str, Any] = {
+    record = {
         "title": title or label,
         "source": label,
         "dates": [d.isoformat() for d in dates],

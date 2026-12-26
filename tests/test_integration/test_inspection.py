@@ -191,6 +191,29 @@ def test_offline_search_comparison_and_linked_window(tmp_path):
         page.goto(copy.as_uri())
         page.locator('[data-target="performance"]').click()
         page.wait_for_selector(".workspace-panel.is-active .scatterlayer")
+        ledger = pl.DataFrame(
+            {
+                "session": ["2025-01-02", "2025-01-03", "2025-01-07"],
+                "net": [-9, None, 13],
+                "gross": [-7, None, 12],
+                "idle": [False, True, False],
+            }
+        )
+        inspect_backtest(ledger, pnl_currency="USD", title="Dollars", output_dir=tmp_path)
+        page.goto((tmp_path / "index.html").as_uri())
+        page.get_by_text("Dollars", exact=True).click()
+        page.locator('[data-target="sessions"]').click()
+        page.wait_for_selector(".workspace-panel.is-active .barlayer")
+        traces = page.locator(".workspace-panel.is-active .js-plotly-plot").first.evaluate(
+            "plot => plot.data.map(t => [t.name,t.y])"
+        )
+        assert traces == [
+            ["Net by session", [-9, 0, 13]],
+            ["Gross", [-7, 0, 12]],
+            ["Idle", [None, 0, None]],
+        ]
+        assert page.get_by_label("Chart start").input_value() == "2025-01-02"
+        assert page.get_by_label("Chart end").input_value() == "2025-01-07"
         browser.close()
     assert not errors
 
