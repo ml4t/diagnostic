@@ -19,7 +19,7 @@ from ml4t.diagnostic.evaluation import PortfolioAnalysis
 from ml4t.diagnostic.evaluation.portfolio_analysis import PortfolioInputData
 
 
-def run_engine() -> PortfolioAnalysis:
+def run_engine(library: Path | None = None) -> PortfolioAnalysis:
     from ml4t.backtest import BacktestConfig, DataFeed, Engine, Strategy
     from ml4t.backtest.config import CommissionType, SlippageType
 
@@ -54,17 +54,28 @@ def run_engine() -> PortfolioAnalysis:
         ),
         holdings_sampling="bar",
     ).run()
-    # One-minute NYSE observations, using the explicit252*390 annualization convention.
-    return portfolio_analysis_from_result(result, calendar=None, periods_per_year=252 * 390)
+    # One-minute NYSE observations, using the explicit 252*390 annualization convention.
+    analysis = portfolio_analysis_from_result(result, calendar=None, periods_per_year=252 * 390)
+    if library is not None:
+        _inspect(analysis, library)
+    return analysis
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--run-engine", action="store_true")
+    parser.add_argument(
+        "--library",
+        type=Path,
+        default=Path("backtest-reports"),
+        help="Local report library",
+    )
     parser.add_argument("--capture", type=Path)
     parser.add_argument(
-        "--input", type=Path, default=Path(__file__).parent / "data/backtest_bar_account.json"
+        "--input",
+        type=Path,
+        default=Path(__file__).parent / "data/backtest_bar_account.json",
     )
     args = parser.parse_args()
     if args.run_engine:
@@ -120,10 +131,29 @@ def main() -> None:
     print(holdings.timeline)
     print(activity.timeline)
     print("Actual Backtest complete bar capture: owned returns, holdings, cash/NAV and fills")
+    _inspect(analysis, args.library, None if args.run_engine else args.input)
     if args.report:
         analysis.create_tear_sheet(transactions=activity).save_html(
             args.report, include_plotlyjs=True
         )
+
+
+def _inspect(analysis: PortfolioAnalysis, library: Path, replay: Path | None = None) -> None:
+    from ml4t.diagnostic import record_backtest_report
+
+    key = "minute-example/engine" if replay is None else f"minute-example/replay/{replay.resolve()}"
+    outcome = record_backtest_report(
+        analysis,
+        output_dir=library,
+        run_key=key,
+        title="Minute account · " + ("engine" if replay is None else "replay"),
+    )
+    if outcome["status"] == "failed":
+        print("Completed account. Inspection failed.", outcome["error"])
+    else:
+        print("Inspection", outcome["status"], (library.resolve() / outcome["report"]).as_uri())
+        for note in outcome["notes"]:
+            print(note)
 
 
 if __name__ == "__main__":

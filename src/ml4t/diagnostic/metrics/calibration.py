@@ -24,7 +24,7 @@ rejected rather than dropped so that a filtering decision stays with the caller.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -34,6 +34,8 @@ import polars as pl
 import statsmodels.api as sm
 from numpy.typing import NDArray
 from scipy import sparse, stats
+
+from ml4t.diagnostic.core.cluster_bootstrap import iter_cluster_counts
 
 ArrayLike = NDArray[Any] | pl.Series | pd.Series | Sequence[float]
 
@@ -62,8 +64,6 @@ Prediction-market prices cluster near 0 and 1, and that is where the
 favorite-longshot bias concentrates, so equal-width deciles would hide it in
 the first and last bin.
 """
-
-_BOOTSTRAP_CHUNK_CELLS = 4_000_000
 
 
 # ============================================================================
@@ -427,28 +427,6 @@ def _wilson(
     return center - margin, center + margin
 
 
-def _cluster_bootstrap_counts(
-    n_clusters: int,
-    n_bootstrap: int,
-    rng: np.random.Generator,
-) -> Iterator[NDArray[np.float64]]:
-    """Yield blocks of cluster multiplicities, one row per bootstrap replicate.
-
-    Each row counts how often each cluster is drawn when ``n_clusters`` clusters
-    are sampled with replacement, so a statistic built from per-cluster sums is
-    recomputed for a replicate by a matrix product with the row.
-    """
-    chunk = max(1, _BOOTSTRAP_CHUNK_CELLS // n_clusters)
-    done = 0
-    while done < n_bootstrap:
-        b = min(chunk, n_bootstrap - done)
-        draws = rng.integers(0, n_clusters, size=(b, n_clusters))
-        offsets = (np.arange(b) * n_clusters)[:, None]
-        counts = np.bincount((draws + offsets).ravel(), minlength=b * n_clusters)
-        yield counts.reshape(b, n_clusters).astype(np.float64)
-        done += b
-
-
 def reliability_table(
     forecasts: ArrayLike,
     outcomes: ArrayLike,
@@ -544,7 +522,7 @@ def reliability_table(
         s_w = sparse.csr_matrix((w, (codes, idx)), shape=(g, k))
         s_wy = sparse.csr_matrix((w * y, (codes, idx)), shape=(g, k))
         replicates = []
-        for counts in _cluster_bootstrap_counts(g, n_bootstrap, rng):
+        for counts in iter_cluster_counts(g, n_bootstrap, rng):
             bw = np.asarray((s_w.T @ counts.T).T)
             bwy = np.asarray((s_wy.T @ counts.T).T)
             with np.errstate(invalid="ignore", divide="ignore"):

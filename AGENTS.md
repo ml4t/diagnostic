@@ -23,6 +23,23 @@ Statistical validation and diagnostics for ML-based quantitative trading workflo
 | Plotly reporting and tearsheets | `src/ml4t/diagnostic/visualization/` |
 | Result schemas and summaries | `src/ml4t/diagnostic/results/` |
 
+## Delivering backtest analysis
+
+After saving a completed backtest, call `ml4t.diagnostic.record_backtest_report`
+with its result or retained directory and a stable producer/run/variant key.
+Do this as part of the run. Supply the actual frequency for returns. For session
+P&L use a dated net ledger and `pnl_currency`. Distinguish idle dates from gaps.
+Compare the producer's completed keys with `ml4t.diagnostic.report_coverage`.
+Preserve completed results and useful partial reports. Report missing inputs,
+failed deliveries and any runs skipped for lack of evidence.
+
+Open the local HTML in a browser, check the title, sample, drawdown and relevant
+tabs against the source, and give the user the working location. Keep private
+artifacts out of Git. See [Inspect a backtest](docs/user-guide/backtest-tearsheets.md).
+
+A maintenance alert adds a queue item. Resume the active project after triage,
+preserving the current issue, evidence and next action.
+
 ## High-Value Entry Points
 
 ```python
