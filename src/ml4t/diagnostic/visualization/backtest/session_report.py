@@ -8,8 +8,14 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from .tearsheet import _plotly_js_tag
-from .template_system import HTML_TEMPLATE, TEARSHEET_CSS
+from .dashboard_model import (
+    BacktestDashboardModel,
+    BacktestSectionContent,
+    BacktestWorkspaceContent,
+    BacktestWorkspaceSpec,
+)
+from .tearsheet import _add_workspaces, _plotly_js_tag, _render_dashboard_shell
+from .template_system import HTML_TEMPLATE, TEARSHEET_CSS, TearsheetSection, get_template
 
 
 def comparison_series(item: dict[str, Any], key: str) -> dict[str, Any]:
@@ -34,13 +40,21 @@ def explorer(series: list[dict[str, Any]], *, catalog: bool = False) -> str:
     return _EXPLORER + f"<script>{script}\nconst traces={data};{action}</script>"
 
 
-def session_report(record: dict[str, Any]) -> str:
+def session_report(record: dict[str, Any], workspaces: dict[str, list[Any]] | None = None) -> str:
     """Render observed currency amounts in the standard offline report shell."""
     note = "Drawdown starts from zero. Missing dates are excluded. No capital assumed."
-    if "cost" not in record:
-        note += " " + " ".join(escape(n) for n in record["notes"])
-    else:
+    if "cost" in record:
         note += " Costs are included in net P&L. Negative costs represent savings."
+    note += " " + " ".join(escape(n) for n in record["notes"])
+    content = explorer([comparison_series(record, "")])
+    if workspaces:
+        workspace = BacktestWorkspaceContent(
+            BacktestWorkspaceSpec("performance", "Performance"),
+            [BacktestSectionContent(TearsheetSection("sessions", "Sessions"), content)],
+        )
+        dashboard = BacktestDashboardModel([workspace])
+        _add_workspaces(dashboard, workspaces)
+        content = _render_dashboard_shell(get_template("full"), dashboard)
     title = escape(record["title"])
     return HTML_TEMPLATE.format(
         theme="light",
@@ -50,7 +64,7 @@ def session_report(record: dict[str, Any]) -> str:
         timestamp=date.today().isoformat(),
         css=TEARSHEET_CSS,
         plotly_js=_plotly_js_tag(True),
-        sections_html=explorer([comparison_series(record, "")]),
+        sections_html=content,
     )
 
 

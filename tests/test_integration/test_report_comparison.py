@@ -10,27 +10,6 @@ from ml4t.diagnostic import inspect_backtest
 pytestmark = pytest.mark.native_browser
 
 
-@pytest.fixture
-def page():
-    import shutil
-
-    from choreographer.browsers.chromium import Chromium
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as runtime:
-        browser = runtime.chromium.launch(
-            executable_path=Chromium.find_browser(skip_local=False)
-            or shutil.which("chromium")
-            or runtime.chromium.executable_path
-        )
-        view = browser.new_page(offline=True)
-        errors = []
-        view.on("pageerror", lambda error: errors.append(str(error)))
-        yield view
-        browser.close()
-        assert not errors
-
-
 def add(site: Path, title: str, dates, net, unit="USD", **detail):
     frame = pl.DataFrame({"session": [f"2025-01-{d:02d}" for d in dates], "net": net, **detail})
     return inspect_backtest(frame, output_dir=site, title=title, pnl_currency=unit)

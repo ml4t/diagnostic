@@ -35,16 +35,65 @@ def _observations(frame: pl.DataFrame) -> tuple[pl.Series, pl.Series]:
     return frame[date], frame[value]
 
 
+def _panel_coverage(panel: pd.DataFrame, dates: list[str]) -> tuple[dict[str, Any], str]:
+    from ml4t.diagnostic.utils.legacy_time import get_forward_returns_columns
+
+    if not isinstance(panel.index, pd.MultiIndex) or "date" not in panel.index.names:
+        raise ValueError("Use a prepared date and asset panel")
+    clock = panel.index.get_level_values("date")
+    if not isinstance(clock, pd.DatetimeIndex) or clock.hasnans:
+        raise ValueError("Signal dates require a nonmissing datetime index")
+    labels = clock.unique()
+    days = set(labels.strftime("%Y-%m-%d"))
+    shared = len(days.intersection(d[:10] for d in dates))
+    horizons = get_forward_returns_columns(panel.columns)
+    coverage = {
+        "observations": len(panel),
+        "signal_days": len(days),
+        "account_days_in_common": shared,
+        "horizons": {key: int(panel[key].notna().sum()) for key in horizons},
+    }
+    if not shared:
+        return (
+            coverage,
+            "No shared calendar dates with the supplied signal panel. Check sample and time zones. Signal charts omitted.",
+        )
+    details = ", ".join(f"{k} ({n} outcomes)" for k, n in coverage["horizons"].items())
+    return coverage, (
+        f"Signals use the full supplied panel of {len(panel):,} observations on {len(days):,} dates, "
+        f"{shared:,} in common with the account by displayed calendar date. Horizons: {details}. "
+        "These are factor outcomes, independent of account fills."
+    )
+
+
 def _extra_charts(
-    profile: BacktestProfile | None, panel: pd.DataFrame | None, scale: int
+    profile: BacktestProfile | None,
+    panel: pd.DataFrame | None,
+    scale: int | None,
+    record: dict[str, Any],
 ) -> dict[str, list[Any]]:
     charts = {}
     if panel is not None:
         from ml4t.diagnostic.compat.alphalens.tears import create_full_tear_sheet
 
-        charts["Signals"] = create_full_tear_sheet(panel, return_fig=True, set_context=False) or []
+        coverage, note = _panel_coverage(panel, record["dates"])
+        record["signal_coverage"] = coverage
+        if coverage["account_days_in_common"]:
+            figures = create_full_tear_sheet(panel, return_fig=True, set_context=False)
+            if figures:
+                figures[0].update_layout(
+                    meta={**(figures[0].layout.meta or {}), "workspace_note": note}
+                )
+                charts["Signals"] = figures
+            else:
+                record["notes"].append(
+                    "No signal charts available. Check factor and horizon coverage."
+                )
+        else:
+            record["notes"].append(note)
     if (
         profile is not None
+        and scale is not None
         and getattr(profile.result, "holdings_sampling", None) == "bar"
         and getattr(profile.result, "holdings", None) is not None
         and profile.result.portfolio_state
@@ -156,7 +205,6 @@ def inspect_backtest(
                     benchmark,
                     signals_path,
                     predictions_path,
-                    signal_panel,
                     factor_data,
                     metrics,
                 )
@@ -170,13 +218,17 @@ def inspect_backtest(
         record["notes"] = (
             [] if "cost" in record else ["Add gross or cost to investigate execution costs."]
         )
+        charts = _extra_charts(None, signal_panel, None, record)
         identity = (
             _file_identity(path, pnl_currency, title)
             if path
             else json.dumps(record, allow_nan=False, sort_keys=True)
         )
         return publish_local(
-            Path(output_dir).expanduser().resolve(), identity, session_report(record), record
+            Path(output_dir).expanduser().resolve(),
+            identity,
+            session_report(record, charts),
+            record,
         )
     if path is not None and path.is_file():
         source = pl.read_parquet(path)
@@ -273,6 +325,9 @@ def inspect_backtest(
         value = summary.get(key)
         record[key] = value if value is not None and math.isfinite(value) else None
 
+    prior_notes = len(record["notes"])
+    charts = _extra_charts(profile, signal_panel, scale, record)
+    notes.extend(record["notes"][prior_notes:])
     html = generate_backtest_tearsheet(
         profile=profile,
         returns=returns if len(returns) else None,
@@ -285,7 +340,7 @@ def inspect_backtest(
         benchmark_name=benchmark_name,
         factor_data=factor_data,
         input_notes=tuple(notes),
-        workspaces=_extra_charts(profile, signal_panel, scale),
+        workspaces=charts,
     )
     identity = (
         _file_identity(path, None, title)
