@@ -145,12 +145,14 @@ def get_date_range_html(
         .date-range-selector {{
             display: flex;
             align-items: center;
-            gap: 20px;
+            flex-wrap: wrap;
+            gap: 10px 20px;
             padding: 10px 0;
             margin-bottom: 20px;
         }}
         .preset-buttons {{
             display: flex;
+            flex-wrap: wrap;
             gap: 5px;
         }}
         .date-preset-btn {{
@@ -172,10 +174,12 @@ def get_date_range_html(
         }}
         .custom-range {{
             display: flex;
+            max-width: 100%;
             align-items: center;
             gap: 8px;
         }}
         .custom-range input {{
+            min-width: 0;
             padding: 6px 10px;
             border: 1px solid #ddd;
             border-radius: 4px;
