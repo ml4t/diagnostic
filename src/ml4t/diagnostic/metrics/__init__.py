@@ -51,6 +51,8 @@ from ml4t.diagnostic.metrics.monotonicity import compute_monotonicity
 from ml4t.diagnostic.metrics.percentiles import compute_fold_percentiles
 from ml4t.diagnostic.metrics.quantile_profile import QuantileProfile, quantile_profile
 from ml4t.diagnostic.metrics.risk_adjusted import (
+    additive_drawdown,
+    additive_drawdown_expr,
     maximum_drawdown,
     periodic_downside_risk,
     periodic_sharpe_ratio,
@@ -88,6 +90,8 @@ __all__ = [
     "sharpe_ratio",
     "periodic_sharpe_ratio",
     "sharpe_ratio_with_ci",
+    "additive_drawdown",
+    "additive_drawdown_expr",
     "maximum_drawdown",
     "sortino_ratio",
     "periodic_sortino_ratio",
