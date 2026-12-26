@@ -26,7 +26,9 @@ Statistical validation and diagnostics for ML-based quantitative trading workflo
 ## Delivering backtest analysis
 
 For substantive backtest analysis, call `ml4t.diagnostic.inspect_backtest(result)`
-or pass the retained run directory. Supply the actual observation frequency.
+or pass the retained run directory. Supply the actual observation frequency for returns.
+For session P&L in currency units, pass a dated net ledger and `pnl_currency`.
+Preserve producer-defined idle sessions and unobserved dates separately.
 Open the returned file offline, check the date range, return, drawdown and applicable
 tabs against the source, then give the user the working report link and name any
 missing analysis. Preserve useful partial runs. Keep private accounts out of Git.

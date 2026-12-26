@@ -47,6 +47,14 @@ def _index(directory: Path) -> str:
             f"{escape(dates[0][:10])} to {escape(dates[-1][:10])}" if dates else "No return series"
         )
         checkbox = ""
+        currency = escape(item.get("currency", ""))
+        if currency:
+            net = _cell(item["cumulative_pnl"][-1], ",.2f")
+            loss = _cell(abs(item["max_drawdown"]), ",.2f")
+            rows.append(f"""<tr><td></td><td><a href="{file.stem}.html">{name}</a>
+            <small>{escape(item["source"])}</small></td><td>{sample}<small>{len(dates):,} sessions</small></td>
+            <td>{currency} {net}</td><td>N/A</td><td>N/A</td><td>{currency} {loss}</td></tr>""")
+            continue
         if dates:
             checkbox = f'<input type="checkbox" aria-label="Compare {name}" value="{len(traces)}">'
             traces.append(
@@ -128,7 +136,7 @@ small{display:block;color:#52697c}#chart{margin-top:1rem}tr:hover{background:#ef
 <header><h1>Backtests</h1><input type="search" placeholder="Find a strategy or date" aria-label="Search backtests"></header>
 <p>Open a run or select strategies to compare. Each curve starts from its own initial capital.
 Statistics use each full sample. Drawdown shows loss magnitude.</p>
-<main><table><thead><tr><th>Plot</th><th>Strategy</th><th>Sample</th><th>Return</th><th>CAGR</th>
+<main><table><thead><tr><th>Plot</th><th>Strategy</th><th>Sample</th><th>Return / net P&amp;L</th><th>CAGR</th>
 <th>Sharpe</th><th>Max drawdown</th></tr></thead>
 <tbody><!--rows--></tbody></table></main>
 <p id="empty" hidden>No matching runs.</p><div id="chart" hidden></div>

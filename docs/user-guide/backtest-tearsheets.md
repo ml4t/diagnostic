@@ -37,6 +37,39 @@ positive loss magnitude and the underwater path is signed. Use **Download HTML**
 to save a standalone copy. Keep the folder private. It includes observations,
 HTML reports and JSON comparison data. Reusing a path and title refreshes that entry.
 
+## Inspect profit and loss without starting capital
+
+When the producer saves signed currency increments, use a single strategy and
+one observation per session. Set the currency explicitly to keep these
+amounts separate from decimal returns.
+
+```python
+import polars as pl
+from ml4t.diagnostic import inspect_backtest
+
+ledger = pl.DataFrame({
+    "session": ["2025-01-02", "2025-01-03", "2025-01-07"],
+    "net": [-9.0, None, 13.0],
+    "gross": [-7.0, None, 12.0],
+    "idle": [False, True, False],
+})
+report = inspect_backtest(ledger, pnl_currency="USD", title="Session ledger")
+```
+
+For a CSV or Parquet file with the same columns, run
+`python -m ml4t.diagnostic.inspect sessions.csv --pnl-currency USD`.
+Use strictly increasing ISO dates with no duplicates. The producer must
+resolve timestamps to session dates. Declare `idle=true` only for a confirmed
+inactive session with zero P&L. Blank amounts on that row count as zero.
+January 6 is absent in this example and stays unobserved.
+
+The performance tab starts at zero. The first loss creates a drawdown of
+USD 9 and the last observation brings cumulative net P&L to USD 4. The
+session tab shows how much each observation contributes. Optional costs
+equal gross minus net, including negative costs when execution improves the
+result. If you supply both `gross` and `cost`, they must reconcile to `net`
+on each date. Use consistent precision. No cost is deducted again.
+
 ## What to supply
 
 | Input | Analysis |
