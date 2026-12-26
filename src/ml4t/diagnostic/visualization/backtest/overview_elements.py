@@ -205,15 +205,15 @@ def _dsr_color(probability: float | None) -> str:
 
 
 def _mintrl_color(
-    observed_sr: float | None,
+    observed_periods: float | None,
     min_trl: float | None,
 ) -> str:
-    if observed_sr is None or min_trl is None:
+    if observed_periods is None or min_trl is None:
         return _RED
     if min_trl <= 0:
         return _GREEN
-    ratio = observed_sr / min_trl if min_trl != 0 else 0.0
-    if ratio > 1.0:
+    ratio = observed_periods / min_trl
+    if ratio >= 1.0:
         return _GREEN
     if ratio > 0.5:
         return _YELLOW
@@ -257,16 +257,16 @@ def create_validity_card_html(metrics: dict[str, Any]) -> str:
 
     # ---- MinTRL column ----
     min_trl = _get(metrics, "min_trl")
+    n_periods = _get(metrics, "n_periods", "n_observations")
     mintrl_dot = _mintrl_color(
-        float(observed_sr) if observed_sr is not None else None,
+        float(n_periods) if n_periods is not None else None,
         float(min_trl) if min_trl is not None else None,
     )
-    n_periods = _get(metrics, "n_periods", "n_observations")
 
     mintrl_rows: list[str] = []
     if min_trl is not None:
         trl_f = float(min_trl)
-        if not math.isfinite(trl_f) or trl_f > 36500:
+        if not math.isfinite(trl_f):
             mintrl_rows.append(_validity_metric_row("Min TRL", "—"))
         else:
             mintrl_rows.append(_validity_metric_row("Min TRL", f"{trl_f:.1f}"))
@@ -277,18 +277,20 @@ def create_validity_card_html(metrics: dict[str, Any]) -> str:
     mintrl_context = "SR must exceed required SR"
 
     # ---- Track Record column ----
-    years = float(n_periods) / 252.0 if n_periods is not None else None
+    years = (
+        float(n_periods) / metrics.get("periods_per_year", 252) if n_periods is not None else None
+    )
     track_dot = _track_color(years)
     n_trades = _get(metrics, "num_trades", "n_trades")
 
     track_rows: list[str] = []
     if years is not None:
-        track_rows.append(_validity_metric_row("Track Record", f"{years:.1f} yrs"))
+        track_rows.append(_validity_metric_row("Track Record", f"{years:.1f} years"))
     if n_periods is not None:
-        track_rows.append(_validity_metric_row("Trading Days", f"{int(n_periods):,}"))
+        track_rows.append(_validity_metric_row("Periods", f"{int(n_periods):,}"))
     if n_trades is not None:
         track_rows.append(_validity_metric_row("Trades", f"{int(n_trades):,}"))
-    track_context = "Need &gt;5 yrs for full confidence"
+    track_context = "Duration at the selected annualization scale"
 
     # ---- Sharpe Significance column ----
     sharpe_pvalue = _get(metrics, "sharpe_pvalue")
@@ -317,7 +319,14 @@ def create_validity_card_html(metrics: dict[str, Any]) -> str:
 
     # ---- Assemble ----
     columns = [
-        _validity_column("Deflated Sharpe Ratio", dsr_dot, dsr_rows, dsr_context),
+        _validity_column(
+            "Probabilistic Sharpe Ratio"
+            if metrics.get("single_strategy_psr")
+            else "Deflated Sharpe Ratio",
+            dsr_dot,
+            dsr_rows,
+            dsr_context,
+        ),
         _validity_column("Min Track Record Length", mintrl_dot, mintrl_rows, mintrl_context),
         _validity_column("Track Record", track_dot, track_rows, track_context),
     ]

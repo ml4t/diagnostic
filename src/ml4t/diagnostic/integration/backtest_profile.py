@@ -78,6 +78,8 @@ class BacktestProfile:
     strategy_metadata_override: dict[str, Any] | None = None
     data_sources: dict[str, str] = field(default_factory=dict)
     annualization_factor: int | None = None
+    returns_override: pl.Series | None = None
+    unpriced_fills: pl.DataFrame | None = None
     _performance_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _edge_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _activity_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
@@ -129,7 +131,16 @@ class BacktestProfile:
     @property
     def equity_df(self) -> pl.DataFrame:
         """Return the raw equity surface."""
-        return self.result.to_equity_dataframe()
+        equity = self.result.to_equity_dataframe()
+        if self.returns_override is not None:
+            from ml4t.diagnostic.metrics.risk_adjusted import _drawdown_from_wealth
+
+            wealth = (1 + self.returns_override).cum_prod()
+            return equity.with_columns(
+                (wealth - 1).alias("cumulative_return"),
+                pl.Series("drawdown", _drawdown_from_wealth(wealth.to_numpy())),
+            )
+        return equity
 
     @property
     def predictions_df(self) -> pl.DataFrame:
@@ -249,6 +260,10 @@ class BacktestProfile:
     @property
     def daily_returns(self) -> pl.Series:
         """Return producer observations with None, otherwise calendar-aggregated returns."""
+        if self.returns_override is not None:
+            return self.returns_override
+        if not self.result.equity_curve:
+            return pl.Series("daily_return", [], dtype=pl.Float64)
         return _period_returns(self.result, self.resolved_calendar)
 
     @property

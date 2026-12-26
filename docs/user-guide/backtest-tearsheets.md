@@ -1,12 +1,57 @@
-# Backtest Tearsheets
+# Inspect a backtest
 
-Generate a standalone HTML report from normalized metrics, trades, and returns.
-The minimal supported input is a metrics dictionary or a return series.
-The example uses synthetic daily returns and does not require a backtest engine.
-Install the `viz` extra for Plotly rendering. Use real returns at the frequency
-assumed by the metrics and statistical corrections.
+Use `inspect_backtest` after `Engine.run()`. It returns the path to a standalone
+interactive HTML report and adds the run to a searchable local library.
+This entry point requires the updated source. From the Diagnostic checkout,
+install the extras with `uv sync --extra viz --extra backtest`.
+
+```python
+from ml4t.diagnostic import inspect_backtest
+
+report = inspect_backtest(result, title="Momentum", output_dir="research/reports")
+print(report.as_uri())
+print(report.with_name("index.html").as_uri())
+```
+
+For a runnable engine example, use
+`uv run python examples/backtest_portfolio_inputs.py --run-engine --library research/reports`.
+For retained directories or return files, run the following with your own paths.
+
+```bash
+python -m ml4t.diagnostic.inspect runs/first runs/second --output-dir research/reports
+```
+
+Open `index.html` directly. Search by name or date, tick runs to overlay growth
+from each run's own start, then open a row. The selector zooms dated charts
+across tabs. Metrics always cover the full sample. Headline drawdown is a
+positive loss magnitude and the underwater path is signed. Use **Download HTML**
+to save a standalone copy. Keep the folder private. It includes observations,
+HTML reports and JSON comparison data. Reusing a path and title refreshes that entry.
+
+## What to supply
+
+| Input | Analysis |
+|---|---|
+| Live Backtest result or its `to_parquet` directory | Returns, recorded trades, costs and account exposures where available. Capture `holdings_sampling="bar"` for position analysis. |
+| Research directory with `daily_returns.parquet` or `equity.parquet` | Performance and drawdowns. Add `trades.parquet`, `fills.parquet` and `portfolio_state.parquet` independently. |
+| Dated pandas Series, pandas or Polars frame, or return parquet | Supply `date` or `timestamp` and a decimal `daily_return`, `net_return`, `return`, `returns` or `return_pct`. Set `periods_per_year=12` for monthly returns. |
+| Course directory with `07_backtest.parquet` | Uses net period returns and the benchmark on that clock. Reads corresponding `07_backtest_` trade, fill and portfolio state files. |
+| Dated `benchmark=` Series or `benchmark_return` column | Comparison on matching strategy dates. Unlabelled arrays must already be in observation order. |
+| `predictions.parquet` and optional signals or weights | Prediction diagnostics where outcomes are available. Weights alone cannot establish model skill. |
+| `signal_panel=` | Pass the [prepared Alphalens panel](migration.md) to add returns, information coefficient and turnover charts. |
+| `factor_data=` or aligned `factors.parquet` | Estimated factor attribution from decimal factor returns, timestamp and optional RF column. Supply exactly the strategy observation dates. |
+
+Missing files limit only analyses that rely on them. Expand the additional
+data notice to see what is missing. A partial export can have unverified
+daily returns if its equity or holdings provenance was lost. Restore the
+original artifacts before relying on those figures. Invalid present components
+and incompatible dates are errors. An absent observation is never a zero return.
+The library does not watch directories, contact providers or publish results.
 
 ## Generate an HTML report
+
+For a single report with custom sections, use the renderer directly.
+Install the `viz` extra. This example uses synthetic daily returns.
 
 ```python
 from pathlib import Path
@@ -17,18 +62,9 @@ from ml4t.diagnostic.visualization.backtest import generate_backtest_tearsheet
 
 rng = np.random.default_rng(42)
 daily_returns = rng.normal(loc=0.0005, scale=0.01, size=252)
-metrics = {
-    "n_trades": 80,
-    "total_pnl": 12_500.0,
-    "win_rate": 0.54,
-    "profit_factor": 1.6,
-    "sharpe_ratio": 1.3,
-    "max_drawdown": -0.12,
-}
 
 output = Path("backtest_report.html")
 html = generate_backtest_tearsheet(
-    metrics=metrics,
     returns=daily_returns,
     template="quant_trader",
     theme="default",
@@ -68,8 +104,8 @@ The same override is available on `BacktestTearsheet`, `export_workspaces`,
 Without an override, profile reports inherit the profile's annualization scale;
 raw-return reports use the documented 252-period daily convention at every
 sample length. Computed metrics, benchmark comparisons, rolling plots, factor
-analysis and statistical-validation sections use that scale. Supplied metrics
-are retained and must already use the same convention. Reports record the scale
+analysis and statistical-validation sections use that scale. Profile reports recompute performance on the
+selected return sample. Any supplied trial statistics must use the same convention. Reports record the scale
 in their methodology section and the `ml4t-periods-per-year` HTML metadata.
 
 In 0.1.9 and earlier, raw reports with fewer than 100 observations incorrectly

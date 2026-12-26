@@ -19,7 +19,7 @@ from ml4t.diagnostic.evaluation import PortfolioAnalysis
 from ml4t.diagnostic.evaluation.portfolio_analysis import PortfolioInputData
 
 
-def run_engine() -> PortfolioAnalysis:
+def run_engine(library: Path | None = None) -> PortfolioAnalysis:
     from ml4t.backtest import BacktestConfig, DataFeed, Engine, Strategy
     from ml4t.backtest.config import CommissionType, SlippageType
 
@@ -54,7 +54,18 @@ def run_engine() -> PortfolioAnalysis:
         ),
         holdings_sampling="bar",
     ).run()
-    # One-minute NYSE observations, using the explicit252*390 annualization convention.
+    if library is not None:
+        from ml4t.diagnostic import inspect_backtest
+
+        report = inspect_backtest(
+            result,
+            calendar=None,
+            periods_per_year=252 * 390,
+            output_dir=library,
+            title="Captured minute account",
+        )
+        print(report.as_uri())
+    # One-minute NYSE observations, using the explicit 252*390 annualization convention.
     return portfolio_analysis_from_result(result, calendar=None, periods_per_year=252 * 390)
 
 
@@ -62,13 +73,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--run-engine", action="store_true")
+    parser.add_argument("--library", type=Path, help="Inspect a live run in this local library")
     parser.add_argument("--capture", type=Path)
     parser.add_argument(
         "--input", type=Path, default=Path(__file__).parent / "data/backtest_bar_account.json"
     )
     args = parser.parse_args()
+    if args.library and not args.run_engine:
+        parser.error("--library requires --run-engine")
     if args.run_engine:
-        analysis = run_engine()
+        analysis = run_engine(args.library)
         producer_versions = {
             name: version(name) for name in ("ml4t-backtest", "ml4t-specs", "pandas", "polars")
         }

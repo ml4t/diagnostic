@@ -119,6 +119,8 @@ def _figure_to_clean_html(fig: go.Figure, config: dict[str, Any] | None = None) 
     data_json = json.dumps(fig_dict.get("data", []), cls=_PlotlyEncoder)
     layout_json = json.dumps(fig_dict.get("layout", {}), cls=_PlotlyEncoder)
 
+    data_json = data_json.replace("<", r"\u003c")
+    layout_json = layout_json.replace("<", r"\u003c")
     return (
         f'<div id="{div_id}"></div>'
         f"<script>"
@@ -128,12 +130,21 @@ def _figure_to_clean_html(fig: go.Figure, config: dict[str, Any] | None = None) 
 
 
 def _normalize_profile_metrics(profile: BacktestProfile) -> dict[str, Any]:
-    metrics = dict(profile.summary)
+    metrics: dict[str, Any] = {}
+    if not profile.equity_df.is_empty():
+        metrics.update(profile.performance["metrics"])
+        metrics.update(profile.drawdown["metrics"])
+    if not profile.trades_df.is_empty():
+        metrics.update(profile.edge["metrics"])
+    if not profile.fills_df.is_empty():
+        metrics.update(profile.activity["metrics"])
+    if not profile.portfolio_state_df.is_empty():
+        metrics.update(profile.occupancy["metrics"])
     if "num_trades" in metrics and "n_trades" not in metrics:
         metrics["n_trades"] = metrics["num_trades"]
     if "annualized_volatility" in metrics and "volatility" not in metrics:
         metrics["volatility"] = metrics["annualized_volatility"]
-    if "total_implementation_cost" in metrics:
+    if "total_implementation_cost" in metrics and "num_trades" in metrics:
         if "total_commission" not in metrics:
             metrics["total_commission"] = metrics.get("total_fees", 0.0)
         if "total_slippage" not in metrics:
@@ -482,7 +493,9 @@ def _profile_selected_metrics(
 def _plotly_js_tag(include_plotlyjs: bool) -> str:
     if not include_plotlyjs:
         return ""
-    return '<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>'
+    from plotly.offline import get_plotlyjs
+
+    return f"<script>{get_plotlyjs()}</script>"
 
 
 def _resolve_report_metadata(
@@ -772,6 +785,61 @@ def _render_dashboard_shell(
     """
 
 
+def _record_tables(profile: BacktestProfile) -> str:
+    """Keep partial observations usable even when valuations or prices are missing."""
+    records = []
+    if profile.unpriced_fills is not None:
+        records.append(("Recorded fills", profile.unpriced_fills))
+    if profile.has_signals:
+        records.append(("Signals and weights", profile.signals_df))
+    if profile.has_predictions:
+        records.append(("Predictions", profile.predictions_df))
+    if getattr(profile.result, "holdings", None) is not None:
+        records.append(("Captured holdings", profile.result.to_holdings_dataframe()))
+    parts = []
+    for label, frame in records:
+        if frame.is_empty():
+            continue
+        columns = "".join(f"<th>{html_mod.escape(name)}</th>" for name in frame.columns)
+        rows = "".join(
+            "<tr>" + "".join(f"<td>{html_mod.escape(str(v))}</td>" for v in row) + "</tr>"
+            for row in frame.tail(20).iter_rows()
+        )
+        parts.append(
+            f'<details style="overflow:auto"><summary>{label} ({len(frame):,} rows, last {min(20, len(frame))} shown)</summary><table class="metrics-table"><thead><tr>{columns}</tr></thead><tbody>{rows}</tbody></table></details>'
+        )
+    return "".join(parts)
+
+
+def _data_notice(profile: BacktestProfile) -> str:
+    suggestions = []
+    if profile.equity_df.is_empty():
+        suggestions.append("daily_returns.parquet or equity.parquet for portfolio performance")
+    if profile.trades_df.is_empty():
+        suggestions.append("trades.parquet for closed-trade analysis")
+    if profile.fills_df.is_empty() and profile.unpriced_fills is None:
+        suggestions.append("fills.parquet for execution costs")
+    if profile.portfolio_state_df.is_empty():
+        suggestions.append("portfolio_state.parquet for exposure")
+    if getattr(profile.result, "holdings", None) is None:
+        suggestions.append("bar holdings capture for positions")
+    if not profile.has_predictions:
+        suggestions.append("predictions.parquet for signal diagnostics")
+    notes = [
+        html_mod.escape(value)
+        for key, value in profile.data_sources.items()
+        if key in {"manifest", "daily_pnl", "benchmark"}
+        or value.startswith("Declared component")
+        or "reconstructed" in value
+        or value.startswith("Missing ")
+    ]
+    if profile.unpriced_fills is not None:
+        notes.append(html_mod.escape(profile.data_sources["fills"]))
+    if suggestions:
+        notes.append("More analysis is available with " + ", ".join(suggestions) + ".")
+    return " ".join(notes)
+
+
 def generate_backtest_tearsheet(
     profile: BacktestProfile | None = None,
     trades: pl.DataFrame | None = None,
@@ -795,6 +863,8 @@ def generate_backtest_tearsheet(
     *,
     periods_per_year: int | None = None,
     include_statistical: bool = True,
+    workspaces: dict[str, list[go.Figure]] | None = None,
+    input_notes: tuple[str, ...] = (),
 ) -> str:
     """Generate a comprehensive backtest tearsheet.
 
@@ -886,6 +956,8 @@ def generate_backtest_tearsheet(
             profile = replace(profile, annualization_factor=periods_per_year)
         trades = trades if trades is not None else profile.trades_df
         returns = returns if returns is not None else profile.daily_returns
+        if not len(returns):
+            returns = None
         equity_curve = equity_curve if equity_curve is not None else profile.equity_df
         if predictions is None and profile.has_predictions:
             predictions = profile.predictions_df
@@ -895,9 +967,18 @@ def generate_backtest_tearsheet(
 
     supplied_holdings = _supplied_holdings_attribution(metrics, returns)
     if returns is not None and len(returns) > 0:
-        from ml4t.diagnostic.evaluation import PortfolioAnalysis
-
-        PortfolioAnalysis(returns, benchmark=benchmark_returns, periods_per_year=periods_per_year)
+        analysis = _build_portfolio_analysis(
+            returns,
+            benchmark_returns=benchmark_returns,
+            profile=profile,
+            equity_curve=equity_curve,
+            periods_per_year=periods_per_year,
+        )
+        benchmark_returns = analysis.benchmark
+        if not isinstance(returns, (np.ndarray, pl.Series)):
+            returns = analysis.returns
+            if equity_curve is None and analysis.has_dates:
+                equity_curve = pl.DataFrame({"timestamp": analysis.dates})
 
     if not interactive:
         warnings.warn(
@@ -910,6 +991,20 @@ def generate_backtest_tearsheet(
     # Get template
     tmpl = get_template(template)
     preset = get_dashboard_preset(template)
+    notice = _data_notice(profile) if profile is not None else ""
+    notice += " " + " ".join(html_mod.escape(note) for note in input_notes)
+    if notice.strip():
+        notice = f'<details class="input-notice" style="margin:10px 0;padding:8px 14px;background:#edf6f9;color:#17354d;border-left:3px solid #007580"><summary style="cursor:pointer;font-weight:600">More analysis available with additional data</summary>{notice}</details>'
+    if profile is not None and returns is None:
+        include_statistical = False
+    if (
+        include_statistical
+        and returns is not None
+        and len(returns)
+        and np.ptp(np.asarray(returns)) == 0
+    ):
+        include_statistical = False
+        notice += '<p role="status">Sharpe inference unavailable for constant returns.</p>'
     if not include_statistical:
         preset = replace(
             preset,
@@ -937,8 +1032,19 @@ def generate_backtest_tearsheet(
         portfolio_stats = _compute_portfolio_summary_metrics(
             returns, periods_per_year=periods_per_year
         )
-        for key, value in portfolio_stats.items():
-            metrics.setdefault(key, value)
+        if profile is not None:
+            for key, value in portfolio_stats.items():
+                if key in {"win_rate", "profit_factor"}:
+                    continue
+                metrics[key] = value
+            for name in ("sortino", "calmar"):
+                if name + "_ratio" in portfolio_stats:
+                    metrics[name] = portfolio_stats[name + "_ratio"]
+            if "sharpe_ratio" in portfolio_stats:
+                metrics["sharpe"] = portfolio_stats["sharpe_ratio"]
+        else:
+            for key, value in portfolio_stats.items():
+                metrics.setdefault(key, value)
         # Add common aliases
         if "sharpe_ratio" in metrics and "sharpe" not in metrics:
             metrics["sharpe"] = metrics["sharpe_ratio"]
@@ -997,8 +1103,16 @@ def generate_backtest_tearsheet(
         interactive=interactive,
         periods_per_year=periods_per_year,
         include_statistical=include_statistical,
+        workspaces=workspaces,
     )
 
+    if returns is not None and len(returns) > 1 and analysis.has_dates:
+        from .interactive_controls import linked_date_range
+
+        dates = analysis.dates
+        notice += linked_date_range(dates[0].isoformat()[:10], dates[-1].isoformat()[:10])
+    if profile is not None:
+        sections_html += _record_tables(profile)
     html = HTML_TEMPLATE.format(
         theme=theme if theme == "dark" else "light",
         document_title=html_mod.escape(document_title),
@@ -1007,7 +1121,7 @@ def generate_backtest_tearsheet(
         timestamp=datetime.now().strftime("%Y-%m-%d"),
         css=TEARSHEET_CSS,
         plotly_js=_plotly_js_tag(include_plotlyjs),
-        sections_html=sections_html,
+        sections_html=notice + sections_html,
     )
 
     html = _with_annualization_metadata(html, periods_per_year)
@@ -1031,6 +1145,7 @@ def _enrich_validation_metrics(
     if returns is None or len(returns) == 0:
         return metrics
 
+    metrics["periods_per_year"] = periods_per_year
     has_dsr = "dsr_probability" in metrics
     has_min_trl = "min_trl" in metrics
     has_ci = any(k.endswith("_lower_95") for k in metrics)
@@ -1067,6 +1182,7 @@ def _enrich_validation_metrics(
             )
 
             dsr_result = deflated_sharpe_ratio(ret_arr, periods_per_year=periods_per_year)
+            metrics["single_strategy_psr"] = True
             metrics["dsr_probability"] = dsr_result.probability
             if metrics.get("sharpe") is None:
                 metrics["sharpe"] = dsr_result.sharpe_ratio_annualized
@@ -1194,6 +1310,7 @@ def _generate_sections(
     interactive: bool = True,
     periods_per_year: int = 252,
     include_statistical: bool = True,
+    workspaces: dict[str, list[go.Figure]] | None = None,
 ) -> str:
     """Generate HTML for all enabled sections."""
     # Enrich metrics with computed validation stats when absent
@@ -1213,6 +1330,37 @@ def _generate_sections(
     for section in template.get_enabled_sections():
         if not include_statistical and section.name in _STATISTICAL_SECTIONS:
             continue
+        if profile is not None:
+            if _section_workspace_name(section.name) == "trading" and not (
+                profile.result.trades or profile.result.fills or profile.result.portfolio_state
+            ):
+                continue
+            if returns is None and section.name in {
+                "overview_snapshot",
+                "executive_summary",
+                "metrics_sidebar",
+                "drawdown_anatomy",
+                "equity_curve",
+                "cost_sensitivity",
+                "drawdowns",
+                "rolling_metrics",
+            }:
+                continue
+            if profile.fills_df.is_empty() and section.name in {
+                "activity_strip",
+                "activity_overview",
+                "rebalance_timeline",
+                "cost_waterfall",
+                "cost_summary_line",
+                "cost_sensitivity",
+            }:
+                continue
+            if (
+                profile.portfolio_state_df.is_empty()
+                and profile.trades_df.is_empty()
+                and section.name == "occupancy_overview"
+            ):
+                continue
         section_html = _generate_section(
             section,
             preset=preset,
@@ -1239,6 +1387,15 @@ def _generate_sections(
             rendered_sections.append((section, section_html))
 
     dashboard = _build_dashboard_model(template, preset, rendered_sections)
+    for i, (name, figures) in enumerate((workspaces or {}).items()):
+        workspace = BacktestWorkspaceContent(BacktestWorkspaceSpec(f"analysis-{i}", name))
+        for j, figure in enumerate(figures):
+            section = TearsheetSection(f"analysis-{i}-{j}", name)
+            chart = _figure_to_clean_html(figure)
+            workspace.sections.append(
+                BacktestSectionContent(section, f'<div class="chart-container">{chart}</div>')
+            )
+        dashboard.workspaces.append(workspace)
     return _render_dashboard_shell(template, dashboard)
 
 
@@ -1296,7 +1453,13 @@ def _generate_section(
             include_statistical=include_statistical,
         )
 
-        if content is None:
+        if (
+            content is None
+            or (isinstance(content, str) and not content.strip())
+            or (
+                not isinstance(content, str) and not content.data and not content.layout.annotations
+            )
+        ):
             return None
 
         if isinstance(content, str):
@@ -1306,6 +1469,7 @@ def _generate_section(
             # This avoids "Cost Sensitivity" section title + "Cost Sensitivity Analysis" chart title.
             # Subplot titles (e.g. "Rolling Return (252d)") are preserved — only the top-level title is cleared.
             content.update_layout(title=None, autosize=True, width=None)
+            content.update_yaxes(selector={"tickformat": ".0%"}, tickformat=".3~%")
             if not section_name.startswith("holdings_factor_"):
                 content.update_layout(margin={"t": 20, "l": 48, "r": 24, "b": 40})
             body_html = '<div class="chart-container">' + _figure_to_clean_html(content) + "</div>"
@@ -1399,17 +1563,13 @@ def _build_portfolio_analysis(
     """Build a PortfolioAnalysis instance with date and benchmark resolution."""
     from ml4t.diagnostic.evaluation import PortfolioAnalysis
 
-    ret_series = returns if isinstance(returns, pl.Series) else pl.Series("returns", returns)
-
-    bench = None
-    if benchmark_returns is not None:
-        bench = (
-            benchmark_returns
-            if isinstance(benchmark_returns, pl.Series)
-            else pl.Series("benchmark", benchmark_returns)
-        )
+    ret_series = returns
     analysis_dates = None
-    if profile is not None:
+    if (
+        profile is not None
+        and profile.resolved_calendar is not None
+        and profile.returns_override is None
+    ):
         try:
             daily_frame = profile.result.to_daily_pnl(
                 session_aligned=profile.result._auto_session_aligned(profile.resolved_calendar)
@@ -1439,7 +1599,7 @@ def _build_portfolio_analysis(
 
     return PortfolioAnalysis(
         ret_series,
-        benchmark=bench,
+        benchmark=benchmark_returns,
         dates=analysis_dates,
         periods_per_year=periods_per_year,
     )
@@ -1867,7 +2027,7 @@ def _render_overview_snapshot(ctx: _SectionContext) -> go.Figure | None:
 
 
 def _render_occupancy_overview(ctx: _SectionContext) -> go.Figure | None:
-    if ctx.profile is not None:
+    if ctx.profile is not None and not ctx.profile.portfolio_state_df.is_empty():
         from .profile_sections import plot_occupancy_overview
 
         return plot_occupancy_overview(ctx.profile, theme=ctx.theme)
@@ -2009,7 +2169,7 @@ def _render_cost_waterfall(ctx: _SectionContext) -> str | None:
 def _render_cost_sensitivity(ctx: _SectionContext) -> go.Figure | None:
     # Returns alone do not say whether costs were deducted or what was traded, so
     # the panel needs the profile's fills to scale the costs the run actually paid.
-    if ctx.profile is None:
+    if ctx.profile is None or ctx.profile.returns_override is not None:
         return None
     costs = ctx.profile.cost_returns
     if costs is None or not float(costs.abs().sum()) > 0:
@@ -2303,6 +2463,8 @@ def _render_portfolio_section(ctx: _SectionContext, section_name: str) -> Any:
         )
 
     if section_name == "rolling_metrics":
+        if len(ctx.returns) < 252:
+            return "<p>Rolling metrics require 252 observations.</p>"
         if ctx.profile is not None:
             from .profile_sections import plot_stability_overview
 
@@ -2707,14 +2869,14 @@ _METHODOLOGY_SECTIONS: list[tuple[str, str, str, tuple[str, ...]]] = [
         "Cost Bridge &amp; Execution Quality",
         "Gross PnL decomposed into commission and slippage costs. Implementation "
         "shortfall computed as total_slippage_cost / trade_notional per trade. "
-        "When fills are reconstructed, all cost metrics show zero.",
+        "Execution analysis requires recorded fills.",
         ("fills",),
     ),
     (
         "Trading",
         "Exposure Timeline",
         "Gross and net exposure fractions from portfolio_state.parquet if available. "
-        "Otherwise derived from weight sums per timestamp.",
+        "Portfolio weights alone do not establish actual exposure.",
         ("portfolio_state",),
     ),
     (

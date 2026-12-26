@@ -52,6 +52,31 @@ def _js(value: object) -> str:
     return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+def linked_date_range(start: str, end: str) -> str:
+    """Link dated Plotly axes without changing full-sample statistics or categorical plots."""
+    selector = get_date_range_html(start, end)
+    return (
+        "<small>Chart window only. Statistics cover the full run.</small>"
+        + selector
+        + """
+    <script>
+    window.onDateRangeChange = function(start, end) {
+        if (!start || !end || end < start || !window.Plotly) return;
+        for (const plot of document.querySelectorAll('.js-plotly-plot')) {
+            const update = {};
+            for (const [key,axis] of Object.entries(plot._fullLayout || {})) {
+                if (/^xaxis[0-9]*$/.test(key) && axis.type === 'date') {
+                    update[key+'.range'] = [start, end+' 23:59:59.999'];
+                }
+            }
+            if (Object.keys(update).length) Plotly.relayout(plot, update);
+        }
+    };
+    </script>
+    """
+    )
+
+
 def get_date_range_html(
     start_date: date | str | None = None,
     end_date: date | str | None = None,
@@ -110,9 +135,9 @@ def get_date_range_html(
             {"".join(preset_buttons)}
         </div>
         <div class="custom-range">
-            <input type="date" id="start-date" value="{start_html}" min="{start_html}" max="{end_html}">
+            <input type="date" aria-label="Chart start" id="start-date" value="{start_html}" min="{start_html}" max="{end_html}">
             <span>to</span>
-            <input type="date" id="end-date" value="{end_html}" min="{start_html}" max="{end_html}">
+            <input type="date" aria-label="Chart end" id="end-date" value="{end_html}" min="{start_html}" max="{end_html}">
         </div>
     </div>
 
@@ -176,7 +201,7 @@ def get_date_range_html(
                         newStart = startDate;
                     }} else if (preset === 'YTD') {{
                         const now = new Date(endDate);
-                        newStart = new Date(now.getFullYear(), 0, 1).toISOString().split('T')[0];
+                        newStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1)).toISOString().split('T')[0];
                     }} else {{
                         const days = {{"1M": 30, "3M": 90, "6M": 180, "1Y": 365, "3Y": 1095, "5Y": 1825}}[preset];
                         if (days) {{
@@ -185,6 +210,7 @@ def get_date_range_html(
                         }}
                     }}
 
+                    if (newStart < startDate) newStart = startDate;
                     document.getElementById('start-date').value = newStart;
                     document.getElementById('end-date').value = newEnd;
 

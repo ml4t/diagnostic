@@ -483,9 +483,116 @@ def profile_from_run_artifacts(
 ) -> BacktestProfile:
     """Build a BacktestProfile from backtest run artifacts."""
     artifact_dir = Path(backtest_dir)
-    trades_df = pl.read_parquet(artifact_dir / "trades.parquet")
-    daily_returns_df = pl.read_parquet(artifact_dir / "daily_returns.parquet")
-    weights_df = _load_weights_dataframe(_default_signals_artifact_path(artifact_dir))
+    if not artifact_dir.is_dir():
+        raise FileNotFoundError(artifact_dir)
+    if any(
+        (artifact_dir / name).exists()
+        for name in ("manifest.json", "spec.yaml", "daily_pnl.parquet")
+    ):
+        # A holdings ledger cannot be decoded without its clock and observation keys.
+        # Expose the independently retained daily series only, explicitly unverified.
+        if (
+            (artifact_dir / "holdings.parquet").is_file()
+            and not all(
+                (artifact_dir / name).is_file()
+                for name in ("portfolio_state.parquet", "manifest.json")
+            )
+            and (artifact_dir / "daily_pnl.parquet").is_file()
+        ):
+            daily = pl.read_parquet(artifact_dir / "daily_pnl.parquet")
+            return BacktestProfile(
+                result=BacktestResult(
+                    trades=[],
+                    fills=[],
+                    metrics={},
+                    equity_curve=_equity_curve_from_daily_returns(
+                        daily.select("date", "return_pct"), {}
+                    ),
+                ),
+                calendar=calendar,
+                benchmark=benchmark,
+                annualization_factor=periods_per_year,
+                returns_override=daily["return_pct"],
+                data_sources={
+                    "daily_pnl": "Only unverified daily returns are shown. Restore manifest.json and portfolio_state.parquet for full holdings verification."
+                },
+            )
+        result = BacktestResult.from_parquet(artifact_dir, recovery=True)
+        sources = {}
+        override = None
+        manifest_missing = any(d.code == "manifest_missing" for d in result.artifact_diagnostics)
+        for diagnostic in result.artifact_diagnostics:
+            if (
+                manifest_missing
+                and diagnostic.code == "component_inconsistent"
+                and diagnostic.component == "daily_pnl"
+                and result.config is not None
+                and result.initial_capital is None
+            ):
+                # Older manifest-free recovery loses the initial account value.
+                candidate = replace(result, initial_capital=result.config.initial_cash)
+                if pl.read_parquet(artifact_dir / "daily_pnl.parquet").equals(
+                    candidate.to_daily_pnl()
+                ):
+                    result = candidate
+                    sources["daily_pnl"] = "Daily P&L verified with initial cash from config."
+                    continue
+            if diagnostic.code not in {
+                "component_missing",
+                "component_missing_file",
+                "component_unverified",
+                "component_unavailable",
+                "manifest_missing",
+                "manifest_incomplete",
+            }:
+                raise ValueError(diagnostic.message)
+            sources[diagnostic.component] = diagnostic.message
+            if diagnostic.code == "component_unverified" and diagnostic.component == "daily_pnl":
+                daily = pl.read_parquet(artifact_dir / "daily_pnl.parquet")
+                override = daily["return_pct"]
+                result = replace(
+                    result,
+                    equity_curve=_equity_curve_from_daily_returns(
+                        daily.select("date", "return_pct"), {}
+                    ),
+                )
+                sources["equity"] = "reconstructed from unverified daily_pnl.parquet"
+        if not (
+            result.equity_curve
+            or result.trades
+            or result.fills
+            or result.portfolio_state
+            or getattr(result, "holdings", None) is not None
+            or (artifact_dir / "predictions.parquet").exists()
+            or (artifact_dir / "signals.parquet").exists()
+        ):
+            raise ValueError("No usable observations in the retained Backtest export")
+        return BacktestProfile(
+            result=result,
+            calendar=calendar,
+            benchmark=benchmark,
+            confidence_intervals=confidence_intervals,
+            annualization_factor=periods_per_year,
+            data_sources=sources,
+            returns_override=override,
+            predictions_override=_read_optional_frame(
+                Path(predictions_path) if predictions_path else artifact_dir / "predictions.parquet"
+            ),
+            signals_override=_read_optional_frame(
+                Path(signals_path) if signals_path else artifact_dir / "signals.parquet"
+            ),
+        )
+    course = (artifact_dir / "07_backtest.parquet").is_file() and not (
+        artifact_dir / "daily_returns.parquet"
+    ).exists()
+    prefix = "07_backtest_" if course else ""
+    trades_path = artifact_dir / f"{prefix}trades.parquet"
+    trades_df = _read_optional_frame(trades_path)
+    daily_returns_df = _read_optional_frame(
+        artifact_dir / ("07_backtest.parquet" if course else "daily_returns.parquet")
+    )
+
+    weights_df = _read_optional_frame(_default_signals_artifact_path(artifact_dir))
     spec = _load_artifact_spec(artifact_dir)
     config = _load_artifact_config(spec)
     feed_spec = config.resolved_feed_spec if config is not None else None
@@ -496,6 +603,8 @@ def profile_from_run_artifacts(
         trades_df=trades_df,
         weights_df=weights_df,
     )
+    if course or (trades_df.is_empty() and weights_df.is_empty()):
+        active_start = None
     if active_start is not None:
         daily_returns_df = _trim_dataframe_from_timestamp(
             daily_returns_df,
@@ -516,16 +625,34 @@ def profile_from_run_artifacts(
     # Prefer real artifacts when available; fall back to reconstruction.
     # Track provenance so the tearsheet can show data-source footnotes.
     data_sources: dict[str, str] = {}
+    if not trades_path.is_file():
+        data_sources["trades"] = "unavailable (no trades.parquet)"
+    override = None
 
     equity_path = artifact_dir / "equity.parquet"
-    if equity_path.exists():
+    if equity_path.exists() and not course:
         equity_curve = _equity_curve_from_parquet(equity_path)
         data_sources["equity"] = "artifact"
     else:
+        if not daily_returns_df.is_empty():
+            value = _first_present_column(
+                daily_returns_df, ("daily_return", "return", "return_pct", "net_return")
+            )
+            date = _first_present_column(daily_returns_df, ("timestamp", "date", "session_date"))
+            if value is None or date is None:
+                raise ValueError("Expected a dated decimal return column in daily_returns.parquet")
+            if benchmark is None and "benchmark_return" in daily_returns_df:
+                benchmark = daily_returns_df["benchmark_return"]
+            daily_returns_df = daily_returns_df.select(date, value)
+            override = daily_returns_df[value].cast(pl.Float64)
+            if override.null_count() or not override.is_finite().all():
+                raise ValueError("Expected finite daily returns")
+            data_sources["equity"] = "reconstructed from daily returns"
+        else:
+            data_sources["equity"] = "unavailable (no daily_returns.parquet or equity.parquet)"
         equity_curve = _equity_curve_from_daily_returns(daily_returns_df, spec)
-        data_sources["equity"] = "reconstructed from daily returns"
 
-    portfolio_state_path = artifact_dir / "portfolio_state.parquet"
+    portfolio_state_path = artifact_dir / f"{prefix}portfolio_state.parquet"
     if portfolio_state_path.exists():
         portfolio_state = _portfolio_state_from_parquet(portfolio_state_path)
         data_sources["portfolio_state"] = "artifact"
@@ -533,10 +660,23 @@ def profile_from_run_artifacts(
         portfolio_state = []
         data_sources["portfolio_state"] = "unavailable (no account-state artifact)"
 
-    fills_path = artifact_dir / "fills.parquet"
+    fills_path = artifact_dir / f"{prefix}fills.parquet"
+    unpriced_fills = None
     if fills_path.exists():
-        fills = _fills_from_parquet(fills_path)
-        data_sources["fills"] = "artifact"
+        frame = pl.read_parquet(fills_path)
+        if (
+            not frame.is_empty()
+            and trades_df.is_empty()
+            and ("multiplier" not in frame.columns or frame["multiplier"].null_count())
+        ):
+            unpriced_fills = frame
+            fills = []
+            data_sources["fills"] = (
+                "Recorded fills lack contract multipliers. Add trades.parquet or fill multipliers for monetary analysis."
+            )
+        else:
+            fills = _fills_from_frame(frame)
+            data_sources["fills"] = "artifact"
     else:
         fills = []
         data_sources["fills"] = "unavailable (no execution artifact)"
@@ -555,9 +695,15 @@ def profile_from_run_artifacts(
         if predictions_path is not None
         else _resolve_prediction_artifact_path(artifact_dir, spec)
     )
+    if resolved_predictions_path is None:
+        resolved_predictions_path = artifact_dir / "predictions.parquet"
+    if predictions_path is not None and not Path(predictions_path).is_file():
+        data_sources["predictions"] = "Missing predictions file " + Path(predictions_path).name
+    if signals_path is not None and not Path(signals_path).is_file():
+        data_sources["signals"] = "Missing signals file " + Path(signals_path).name
     if signals_path is not None:
         weights_df = _normalize_surface_from_feed_spec(
-            _load_weights_dataframe(Path(signals_path)),
+            _read_optional_frame(Path(signals_path)),
             feed_spec,
         )
 
@@ -575,9 +721,23 @@ def profile_from_run_artifacts(
             start=active_start,
         )
     signals_df = _load_weights_as_signal_surface_from_dataframe(weights_df)
+    if signals_df.is_empty() and signals_path is None:
+        signals_df = _read_optional_frame(artifact_dir / "signals.parquet")
     if not signals_df.is_empty() and "signal_value" in signals_df.columns:
         data_sources["signals"] = "derived from portfolio weights (not model signals)"
 
+    if not (
+        equity_curve
+        or result.trades
+        or fills
+        or unpriced_fills is not None
+        or portfolio_state
+        or not signals_df.is_empty()
+        or (predictions_df is not None and not predictions_df.is_empty())
+    ):
+        raise ValueError(
+            "No usable backtest observations. Supply dated returns, equity, trades, fills, positions, signals or predictions."
+        )
     return BacktestProfile(
         result=result,
         calendar=calendar,
@@ -587,6 +747,8 @@ def profile_from_run_artifacts(
         signals_override=signals_df,
         strategy_metadata_override=_build_strategy_metadata(spec, predictions_df, artifact_dir),
         data_sources=data_sources,
+        returns_override=override,
+        unpriced_fills=unpriced_fills,
         annualization_factor=periods_per_year,
     )
 
@@ -713,7 +875,7 @@ def generate_tearsheet_from_run_artifacts(
         profile=profile,
         template=template,
         theme=theme,
-        benchmark_returns=benchmark,
+        benchmark_returns=profile.benchmark,
         benchmark_name=benchmark_name,
         report_metadata=effective_metadata,
         output_path=output_path,
@@ -751,7 +913,7 @@ def _default_signals_artifact_path(backtest_dir: Path) -> Path | None:
     return weights_path if weights_path.exists() else None
 
 
-def _load_weights_dataframe(weights_path: Path | None) -> pl.DataFrame:
+def _read_optional_frame(weights_path: Path | None) -> pl.DataFrame:
     if weights_path is None or not weights_path.exists():
         return pl.DataFrame()
     return pl.read_parquet(weights_path)
@@ -857,9 +1019,7 @@ def _portfolio_state_from_parquet(
     return rows
 
 
-def _fills_from_parquet(path: Path) -> list[Fill]:
-    """Load fills from a real fills.parquet artifact."""
-    df = pl.read_parquet(path)
+def _fills_from_frame(df: pl.DataFrame) -> list[Fill]:
     fills: list[Fill] = []
     for row in df.iter_rows(named=True):
         side_val = row.get("side", "buy")
@@ -867,6 +1027,7 @@ def _fills_from_parquet(path: Path) -> list[Fill]:
         fills.append(
             Fill(
                 order_id=str(row.get("order_id", "")),
+                multiplier=_optional_float(row.get("multiplier")),
                 asset=str(row.get("asset", row.get("symbol", ""))),
                 side=side,
                 quantity=float(row.get("quantity", 0.0) or 0.0),
@@ -977,7 +1138,7 @@ def _feed_entity_col(feed_spec: Any | None) -> str | None:
 
 
 def _load_weights_as_signal_surface(weights_path: Path) -> pl.DataFrame:
-    return _load_weights_as_signal_surface_from_dataframe(_load_weights_dataframe(weights_path))
+    return _load_weights_as_signal_surface_from_dataframe(_read_optional_frame(weights_path))
 
 
 def _infer_active_start_timestamp(
