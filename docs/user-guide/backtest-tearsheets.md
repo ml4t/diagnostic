@@ -22,8 +22,10 @@ print(report.as_uri())
 print(report.with_name("index.html").as_uri())
 ```
 
-For a runnable engine example, use
-`uv run python examples/backtest_portfolio_inputs.py --run-engine --library research/reports`.
+Run `uv run python examples/backtest_portfolio_inputs.py` to replay a captured
+account or add `--run-engine` to produce one with Backtest. Both write to
+`backtest-reports/` by default. Set `--library research/reports` to change it.
+The report uses the clock, holdings and fills from `PortfolioAnalysis.from_frames`.
 For retained directories or return files, run the following with your own paths.
 
 ```bash
@@ -46,6 +48,42 @@ In an individual return report, zooming a chart keeps full-sample metrics.
 Use **Download HTML**
 to save a standalone copy. Keep the folder private. It includes observations,
 HTML reports and JSON comparison data. Reusing a path and title refreshes that entry.
+
+## Generate reports at completion
+
+Save the backtest first. In the producer's completion step, pass the result
+or its export directory. This example uses the sample above. Choose a key that
+identifies the producer, the run and the variant within a private library.
+
+```python
+from ml4t.diagnostic import record_backtest_report, report_coverage
+
+directory = "research/reports"
+key = "daily/2025-03-04/rebalance"
+outcome = record_backtest_report(sample, run_key=key, title="Rebalance", output_dir=directory)
+if outcome["status"] == "failed":
+    print("Backtest saved. Report failed.", outcome["error"])
+else:
+    print(outcome["report"], outcome["notes"])
+
+# Read expected keys from the producer's completed runs, including any missed jobs.
+for run, item in report_coverage([key], output_dir=directory).items():
+    print(run, item["status"], item.get("error", ""))
+```
+
+For a session ledger, supply `pnl_currency` as described below. Keep the same
+key on refresh, even if the input moved. A different run, variant or unit
+needs its own key. Serialize writes to a shared folder. Each successful
+inspection updates the catalog. A partial report lists missing evidence.
+A failed refresh preserves the last good report and records a separate
+failure in `outcomes/`. Always check the returned outcome because an
+unwritable directory can also prevent saving that failure.
+
+Coverage checks each expected key against its recorded outcome, the
+catalog link, companion file and HTML digest. Missing keys need inspection.
+Failed entries need a corrected input or delivery retry. Check the source
+revision separately if a producer overwrites an existing run. Keep the
+entire folder private, including failure details.
 
 ## Open a report on the desktop
 

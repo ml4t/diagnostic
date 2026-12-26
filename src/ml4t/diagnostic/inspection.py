@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from ml4t.backtest import BacktestResult
 
     from ml4t.diagnostic.evaluation.factor.data import FactorData
+    from ml4t.diagnostic.evaluation.portfolio_analysis import PortfolioAnalysis
     from ml4t.diagnostic.integration.backtest_profile import BacktestProfile
 
 
@@ -71,6 +73,7 @@ def _extra_charts(
     panel: pd.DataFrame | None,
     scale: int | None,
     record: dict[str, Any],
+    captured: PortfolioAnalysis | None = None,
 ) -> dict[str, list[Any]]:
     charts = {}
     if panel is not None:
@@ -101,14 +104,32 @@ def _extra_charts(
         and profile.returns_override is None
     ):
         from ml4t.diagnostic.integration import portfolio_analysis_from_result
-        from ml4t.diagnostic.visualization.portfolio.holdings_plots import _holdings_figures
 
         # Holdings remain on their own captured bar clock, including intraday snapshots.
         captured = portfolio_analysis_from_result(
             profile.result, calendar=None, periods_per_year=scale
         )
-        figures, _ = _holdings_figures(captured.compute_holdings_analysis(), "default", 360, None)
-        charts["Holdings"] = list(figures.values())
+    if captured is not None and captured.has_positions:
+        from ml4t.diagnostic.visualization.portfolio.holdings_plots import (
+            _holdings_figures,
+        )
+
+        if captured.input_data and captured.input_data.metadata.get("complete_snapshots"):
+            figures, _ = _holdings_figures(
+                captured.compute_holdings_analysis(), "default", 360, None
+            )
+            charts["Holdings"] = list(figures.values())
+        else:
+            record["notes"].append("Supply complete position snapshots for holdings analysis.")
+    if profile is None and captured is not None and captured.has_transactions:
+        from ml4t.diagnostic.visualization.portfolio.transaction_plots import (
+            _transaction_figures,
+        )
+
+        figures, _ = _transaction_figures(
+            captured.compute_transaction_analysis(), "default", 360, None
+        )
+        charts["Transactions"] = list(figures.values())
     return charts
 
 
@@ -147,11 +168,32 @@ def _file_identity(path: Path, currency: str | None, title: str | None) -> str:
     return str(path.resolve()) + unit + "|" + (title or "")
 
 
+def _producer_identity(run_key: str) -> str:
+    if not run_key.strip():
+        raise ValueError("Use a nonempty producer and run identifier")
+    return "producer:" + run_key
+
+
+def _source_identity(
+    run_key: str | None, path: Path | None, currency: str | None, title: str | None
+) -> str | None:
+    if run_key is not None:
+        return _producer_identity(run_key)
+    return _file_identity(path, currency, title) if path is not None else None
+
+
 def inspect_backtest(
-    source: BacktestResult | Path | str | pl.DataFrame | pd.DataFrame | pd.Series,
+    source: BacktestResult
+    | PortfolioAnalysis
+    | Path
+    | str
+    | pl.DataFrame
+    | pd.DataFrame
+    | pd.Series,
     *,
     output_dir: str | Path = "backtest-reports",
     title: str | None = None,
+    run_key: str | None = None,
     pnl_currency: str | None = None,
     calendar: str | CalendarUnset | None = UNSET_CALENDAR,
     periods_per_year: int | None = None,
@@ -169,6 +211,8 @@ def inspect_backtest(
     pandas Series or a frame with timestamp/date and decimal return. Supply
     periods_per_year for non-daily returns. A missing component limits only
     dependent panels. An invalid present input remains an error.
+    Set run_key to a stable producer/run/strategy identifier for a completed
+    run so refreshes use the same entry even if the input path changes.
 
     For signed session amounts pass pnl_currency (for example "USD") and
     a frame or CSV/Parquet file with session and net columns. Optional gross,
@@ -180,6 +224,7 @@ def inspect_backtest(
     benchmark factors on the exact return clock. Use metrics for a trial-cohort
     DSR or prepared holdings attribution. Keep output_dir private.
     """
+    from ml4t.diagnostic.evaluation.portfolio_analysis import PortfolioAnalysis
     from ml4t.diagnostic.evaluation.portfolio_analysis.inputs import date_index
     from ml4t.diagnostic.evaluation.portfolio_analysis.metrics import _safe_cumprod
     from ml4t.diagnostic.visualization.backtest.library import publish_local
@@ -191,9 +236,8 @@ def inspect_backtest(
     )
 
     path = Path(source).expanduser() if isinstance(source, (str, Path)) else None
+    identity = _source_identity(run_key, path, pnl_currency, title)
     if pnl_currency is not None:
-        import json
-
         from ml4t.diagnostic.session_pnl import session_record
         from ml4t.diagnostic.visualization.backtest.session_report import session_report
 
@@ -219,11 +263,8 @@ def inspect_backtest(
             [] if "cost" in record else ["Add gross or cost to investigate execution costs."]
         )
         charts = _extra_charts(None, signal_panel, None, record)
-        identity = (
-            _file_identity(path, pnl_currency, title)
-            if path
-            else json.dumps(record, allow_nan=False, sort_keys=True)
-        )
+        if identity is None:
+            identity = json.dumps(record, allow_nan=False, sort_keys=True)
         return publish_local(
             Path(output_dir).expanduser().resolve(),
             identity,
@@ -235,7 +276,30 @@ def inspect_backtest(
     profile = None
     notes: list[str] = []
     dates = pl.Series("date", [], dtype=pl.Date)
-    if isinstance(source, (pd.Series, pd.DataFrame, pl.DataFrame)):
+    captured = None
+    if isinstance(source, PortfolioAnalysis):
+        captured = source
+        inputs = captured.input_data
+        if inputs is None:
+            raise ValueError("Use PortfolioAnalysis.from_frames or supply dated returns")
+        scale = inputs.metadata["periods_per_year"]
+        if (
+            periods_per_year is not None and periods_per_year != scale
+        ) or calendar is not UNSET_CALENDAR:
+            raise ValueError("Use the calendar and annualization captured by from_frames")
+        if predictions_path is not None or signals_path is not None:
+            raise ValueError("Signal and prediction files require a run directory")
+        dates = captured.dates
+        returns = pl.Series("return", captured.returns)
+        equity = pl.DataFrame({"timestamp": dates})
+        if benchmark is None and captured.has_benchmark:
+            benchmark = pl.Series("benchmark_return", captured.benchmark)
+        if inputs.metadata.get("risk_free_annual"):
+            notes.append(
+                "Report performance uses zero risk-free return. The captured analysis used a different rate."
+            )
+        label = "Captured account"
+    elif isinstance(source, (pd.Series, pd.DataFrame, pl.DataFrame)):
         if isinstance(source, pd.Series):
             source = source.rename("return").rename_axis("date").reset_index()
         if isinstance(source, pd.DataFrame):
@@ -255,7 +319,10 @@ def inspect_backtest(
         )
         label = "Dated returns"
     else:
-        from ml4t.diagnostic.integration import analyze_backtest_result, profile_from_run_artifacts
+        from ml4t.diagnostic.integration import (
+            analyze_backtest_result,
+            profile_from_run_artifacts,
+        )
 
         if path is not None:
             profile = profile_from_run_artifacts(
@@ -268,7 +335,10 @@ def inspect_backtest(
             )
         else:
             profile = analyze_backtest_result(
-                source, calendar=calendar, periods_per_year=periods_per_year, benchmark=benchmark
+                source,
+                calendar=calendar,
+                periods_per_year=periods_per_year,
+                benchmark=benchmark,
             )
         label = "Backtest result"
         scale = profile.periods_per_year
@@ -326,7 +396,7 @@ def inspect_backtest(
         record[key] = value if value is not None and math.isfinite(value) else None
 
     prior_notes = len(record["notes"])
-    charts = _extra_charts(profile, signal_panel, scale, record)
+    charts = _extra_charts(profile, signal_panel, scale, record, captured)
     notes.extend(record["notes"][prior_notes:])
     html = generate_backtest_tearsheet(
         profile=profile,
@@ -342,18 +412,111 @@ def inspect_backtest(
         input_notes=tuple(notes),
         workspaces=charts,
     )
-    identity = (
-        _file_identity(path, None, title)
-        if path
-        else hashlib.sha256(
+    if identity is None:
+        identity = hashlib.sha256(
             returns.to_numpy().tobytes() + str(record["dates"]).encode()
         ).hexdigest()
-        + "|"
-        + (title or "")
-    )
     return publish_local(
         Path(output_dir).expanduser().resolve(),
         identity,
         html,
         record,
     )
+
+
+def record_backtest_report(
+    source: BacktestResult
+    | PortfolioAnalysis
+    | Path
+    | str
+    | pl.DataFrame
+    | pd.DataFrame
+    | pd.Series,
+    *,
+    run_key: str | None = None,
+    output_dir: str | Path = "backtest-reports",
+    **options: Any,
+) -> dict[str, Any]:
+    """Record a report outcome after the producer has committed its run.
+
+    Supply the same run_key on refresh. A file input defaults to its path,
+    currency and title. Rendering and output failures return a failed outcome
+    so callers can flag it independently of the completed backtest.
+    """
+    from ml4t.diagnostic.report_delivery import _entry
+
+    path = Path(source).expanduser() if isinstance(source, (str, Path)) else None
+    identity = _source_identity(run_key, path, options.get("pnl_currency"), options.get("title"))
+    if identity is None:
+        raise ValueError("Supply run_key for a completed in-memory backtest")
+    key = _run_id(identity)
+    directory = Path(output_dir).expanduser().resolve()
+    result: dict[str, Any] = {"run_id": key}
+    try:
+        report = inspect_backtest(source, run_key=run_key, output_dir=directory, **options)
+        record = _entry(report)
+        if record["run_id"] != key:
+            raise ValueError("Inspection returned an unrelated run")
+        result.update(
+            status=record["status"],
+            report=report.name,
+            notes=record["notes"],
+            html_sha256=record["html_sha256"],
+        )
+    except Exception as exc:
+        result.update(status="failed", report=None, error=f"{type(exc).__name__}: {exc}")
+    try:
+        outcomes = directory / "outcomes"
+        outcomes.mkdir(exist_ok=True, parents=True)
+        _save(outcomes / (key + ".json"), json.dumps(result, allow_nan=False))
+    except OSError as exc:
+        result = {
+            "run_id": key,
+            "status": "failed",
+            "report": None,
+            "error": f"Cannot record outcome: {exc}",
+        }
+    return result
+
+
+def report_coverage(
+    run_keys: list[str], *, output_dir: str | Path = "backtest-reports"
+) -> dict[str, dict[str, Any]]:
+    """Reconcile the producer's completed run keys against the latest local outcomes."""
+    from ml4t.diagnostic.report_delivery import _catalog_entries, _entry
+
+    entries = None
+    directory = Path(output_dir).expanduser().resolve()
+    results = {}
+    for run_key in run_keys:
+        if run_key in results:
+            raise ValueError("Duplicate producer run key")
+        key = _run_id(_producer_identity(run_key))
+        path = directory / "outcomes" / (key + ".json")
+        try:
+            if not path.is_file():
+                results[run_key] = {"run_id": key, "status": "missing", "report": None}
+                continue
+            outcome = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(outcome, dict) or outcome.get("run_id") != key:
+                raise ValueError("Inconsistent outcome identity")
+            if outcome.get("status") != "failed":
+                if outcome.get("report") != key + ".html":
+                    raise ValueError("Inconsistent report path")
+                if entries is None:
+                    entries = _catalog_entries(directory)
+                entry = _entry(directory / (key + ".html"), entries)
+                if (
+                    entry["status"] != outcome["status"]
+                    or entry["html_sha256"] != outcome["html_sha256"]
+                ):
+                    raise ValueError("Report has changed since the last completed inspection")
+            results[run_key] = outcome
+        except (OSError, KeyError, ValueError) as exc:
+            results[run_key] = {
+                "run_id": key,
+                "status": "failed",
+                "report": None,
+                "error": str(exc),
+            }
+    return results

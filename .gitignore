@@ -124,6 +124,7 @@ logs/
 
 # Generated reports
 qeval_reports/
+backtest-reports/
 
 # Serena memories (auto-generated)
 .serena/
