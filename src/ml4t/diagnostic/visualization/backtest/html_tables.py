@@ -174,6 +174,7 @@ def create_credibility_box_html(
     if thresholds is None:
         thresholds = DEFAULT_THRESHOLDS
 
+    label = "Probabilistic Sharpe" if metrics.get("single_strategy_psr") else "Deflated Sharpe"
     dsr_prob = metrics.get("dsr_probability")
     min_trl = metrics.get("min_trl")
     n_periods = metrics.get("n_periods", metrics.get("n_observations"))
@@ -192,7 +193,7 @@ def create_credibility_box_html(
             items.append(
                 f'<div class="credibility-item">'
                 f'<span class="credibility-dot" style="background:{hex_color}"></span>'
-                f'<div><div class="credibility-label">Deflated Sharpe</div>'
+                f'<div><div class="credibility-label">{label}</div>'
                 f'<div class="credibility-value">'
                 f"{dsr_val:.1%}</div></div></div>"
             )
@@ -206,7 +207,7 @@ def create_credibility_box_html(
             trl_val = None
             periods_val = None
         if trl_val is not None and periods_val is not None and np.isfinite(trl_val):
-            if trl_val > 36500:  # >100 years — effectively unreachable
+            if trl_val == float("inf"):
                 hex_color = TRAFFIC_LIGHT_COLORS.get("red", TRAFFIC_LIGHT_COLORS["neutral"])
                 items.append(
                     f'<div class="credibility-item">'
@@ -224,7 +225,7 @@ def create_credibility_box_html(
                     f'<span class="credibility-dot" style="background:{hex_color}"></span>'
                     f'<div><div class="credibility-label">Min Track Record</div>'
                     f'<div class="credibility-value">'
-                    f"{trl_val:.0f} days required ({periods_val:.0f} observed)</div></div></div>"
+                    f"{trl_val:.0f} periods required ({periods_val:.0f} observed)</div></div></div>"
                 )
 
     # Track record length — show when available
@@ -234,10 +235,10 @@ def create_credibility_box_html(
         except (TypeError, ValueError):
             periods_val = None
         if periods_val is not None:
-            years = periods_val / 252
+            years = periods_val / metrics.get("periods_per_year", 252)
             color = "green" if years >= 3 else ("yellow" if years >= 1 else "red")
             hex_color = TRAFFIC_LIGHT_COLORS.get(color, TRAFFIC_LIGHT_COLORS["neutral"])
-            verdict = f"{years:.1f} years" if years >= 1 else f"{periods_val:.0f} days"
+            verdict = f"{years:.1f} years" if years >= 1 else f"{periods_val:.0f} periods"
             items.append(
                 f'<div class="credibility-item">'
                 f'<span class="credibility-dot" style="background:{hex_color}"></span>'

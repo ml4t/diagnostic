@@ -1,0 +1,232 @@
+"""Inspect a run in a portable, offline backtest library."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+import polars as pl
+from ml4t.specs import UNSET_CALENDAR, CalendarUnset
+
+if TYPE_CHECKING:
+    from ml4t.backtest import BacktestResult
+
+    from ml4t.diagnostic.evaluation.factor.data import FactorData
+    from ml4t.diagnostic.integration.backtest_profile import BacktestProfile
+
+
+def _observations(frame: pl.DataFrame) -> tuple[pl.Series, pl.Series]:
+    date = next((key for key in ("timestamp", "date", "session_date") if key in frame), None)
+    value = next(
+        (
+            key
+            for key in ("net_return", "daily_return", "return", "return_pct", "returns")
+            if key in frame
+        ),
+        None,
+    )
+    if not date or not value:
+        raise ValueError("Supply a date or timestamp and a decimal return column")
+    return frame[date], frame[value]
+
+
+def _extra_charts(
+    profile: BacktestProfile | None, panel: pd.DataFrame | None, scale: int
+) -> dict[str, list[Any]]:
+    charts = {}
+    if panel is not None:
+        from ml4t.diagnostic.compat.alphalens.tears import create_full_tear_sheet
+
+        charts["Signals"] = create_full_tear_sheet(panel, return_fig=True, set_context=False) or []
+    if (
+        profile is not None
+        and getattr(profile.result, "holdings_sampling", None) == "bar"
+        and getattr(profile.result, "holdings", None) is not None
+        and profile.result.portfolio_state
+        and profile.result.equity_curve
+        and profile.returns_override is None
+    ):
+        from ml4t.diagnostic.integration import portfolio_analysis_from_result
+        from ml4t.diagnostic.visualization.portfolio.holdings_plots import _holdings_figures
+
+        # Holdings remain on their own captured bar clock, including intraday snapshots.
+        captured = portfolio_analysis_from_result(
+            profile.result, calendar=None, periods_per_year=scale
+        )
+        figures, _ = _holdings_figures(captured.compute_holdings_analysis(), "default", 360, None)
+        charts["Holdings"] = list(figures.values())
+    return charts
+
+
+def _prepared_benchmark(profile: BacktestProfile, dates: pl.Series, notes: list[str]) -> Any:
+    if profile.benchmark is not None:
+        return profile.benchmark
+    if getattr(profile.result, "benchmark", None) is None:
+        return None
+    # Backtest validates the physical period ends against the account clock.
+    benchmark = profile.result.to_benchmark_dataframe()
+    if len(benchmark) == len(dates) and profile.returns_override is None:
+        return benchmark["benchmark_return"]
+    notes.append(
+        "Benchmark periods differ from the report clock. Supply benchmark returns aligned to the report dates."
+    )
+    return None
+
+
+def inspect_backtest(
+    source: BacktestResult | Path | str | pl.DataFrame | pd.DataFrame | pd.Series,
+    *,
+    output_dir: str | Path = "backtest-reports",
+    title: str | None = None,
+    calendar: str | CalendarUnset | None = UNSET_CALENDAR,
+    periods_per_year: int | None = None,
+    benchmark: Any = None,
+    benchmark_name: str = "Benchmark",
+    predictions_path: str | Path | None = None,
+    signals_path: str | Path | None = None,
+    signal_panel: pd.DataFrame | None = None,
+    factor_data: FactorData | None = None,
+    metrics: dict[str, Any] | None = None,
+) -> Path:
+    """Write a standalone report, refresh index.html and return the report path.
+
+    Pass a live result, export directory, research run, return parquet, dated
+    pandas Series or a frame with timestamp/date and decimal return. Supply
+    periods_per_year for non-daily returns. A missing component limits only
+    dependent panels. An invalid present input remains an error.
+
+    signal_panel accepts a prepared Alphalens panel. factor_data supplies
+    benchmark factors on the exact return clock. Use metrics for a trial-cohort
+    DSR or prepared holdings attribution. Keep output_dir private.
+    """
+    from ml4t.diagnostic.evaluation.portfolio_analysis.inputs import date_index
+    from ml4t.diagnostic.evaluation.portfolio_analysis.metrics import _safe_cumprod
+    from ml4t.diagnostic.visualization.backtest.library import publish_local
+    from ml4t.diagnostic.visualization.backtest.tearsheet import (
+        _build_portfolio_analysis,
+        _compute_portfolio_summary_metrics,
+        generate_backtest_tearsheet,
+    )
+
+    path = Path(source).expanduser() if isinstance(source, (str, Path)) else None
+    if path is not None and path.is_file():
+        source = pl.read_parquet(path)
+    profile = None
+    notes: list[str] = []
+    dates = pl.Series("date", [], dtype=pl.Date)
+    if isinstance(source, (pd.Series, pd.DataFrame, pl.DataFrame)):
+        if isinstance(source, pd.Series):
+            source = source.rename("return").rename_axis("date").reset_index()
+        if isinstance(source, pd.DataFrame):
+            if isinstance(source.index, pd.DatetimeIndex) and not {
+                "timestamp",
+                "date",
+            }.intersection(source.columns):
+                source = source.rename_axis("date").reset_index()
+            source = pl.from_pandas(source)
+        dates, returns = _observations(source)
+        if benchmark is None and "benchmark_return" in source:
+            benchmark = source["benchmark_return"]
+        scale = 252 if periods_per_year is None else periods_per_year
+        equity = pl.DataFrame({"timestamp": dates})
+        notes.append(
+            "Return observations only. Supply a run directory for trades, execution costs and exposure."
+        )
+        label = "Dated returns"
+    else:
+        from ml4t.diagnostic.integration import analyze_backtest_result, profile_from_run_artifacts
+
+        if path is not None:
+            profile = profile_from_run_artifacts(
+                path,
+                calendar=calendar,
+                periods_per_year=periods_per_year,
+                benchmark=benchmark,
+                predictions_path=predictions_path,
+                signals_path=signals_path,
+            )
+        else:
+            profile = analyze_backtest_result(
+                source, calendar=calendar, periods_per_year=periods_per_year, benchmark=benchmark
+            )
+        label = "Backtest result"
+        scale = profile.periods_per_year
+        returns = profile.daily_returns
+        equity = profile.equity_df
+        if len(returns):
+            dates = _build_portfolio_analysis(
+                returns, profile=profile, equity_curve=equity, periods_per_year=scale
+            ).dates
+            benchmark = _prepared_benchmark(profile, dates, notes)
+    if path is not None:
+        label = path.name
+    if not len(returns) and profile is None:
+        raise ValueError("Supply at least one dated return")
+    if len(returns) and not dates.dtype.is_temporal():
+        raise ValueError("Return observations need actual dates")
+    if factor_data is not None and not date_index(dates).equals(
+        date_index(factor_data.returns["timestamp"])
+    ):
+        raise ValueError("Factor dates must match the strategy return dates in order")
+    if (
+        path is not None
+        and path.is_dir()
+        and factor_data is None
+        and (path / "factors.parquet").is_file()
+    ):
+        from ml4t.diagnostic.evaluation.factor.data import FactorData
+
+        frame = pl.read_parquet(path / "factors.parquet")
+        if len(returns) and date_index(dates).equals(date_index(frame["timestamp"])):
+            factor_data = FactorData.from_dataframe(
+                frame, rf_column="RF" if "RF" in frame else None
+            )
+        else:
+            notes.append(
+                "factors.parquet needs one row per strategy return date in the same order."
+            )
+    if benchmark is None and len(returns):
+        notes.append("Add dated benchmark returns for relative performance.")
+    if factor_data is None and len(returns):
+        notes.append("Add aligned factor returns for factor attribution.")
+    summary = _compute_portfolio_summary_metrics(returns, periods_per_year=scale)
+    growth = _safe_cumprod(1 + returns.to_numpy()) - 1 if len(returns) else np.array([])
+    record: dict[str, Any] = {
+        "title": title or label,
+        "source": label,
+        "dates": [d.isoformat() for d in dates],
+        "growth": growth.tolist(),
+        "periods_per_year": scale,
+    }
+    for key in ("total_return", "cagr", "sharpe_ratio", "max_drawdown"):
+        value = summary.get(key)
+        record[key] = value if value is not None and math.isfinite(value) else None
+
+    html = generate_backtest_tearsheet(
+        profile=profile,
+        returns=returns if len(returns) else None,
+        equity_curve=equity,
+        metrics=dict(metrics or {}),
+        title=title or label,
+        template="full",
+        periods_per_year=scale,
+        benchmark_returns=benchmark,
+        benchmark_name=benchmark_name,
+        factor_data=factor_data,
+        input_notes=tuple(notes),
+        workspaces=_extra_charts(profile, signal_panel, scale),
+    )
+    identity = (
+        str(path.resolve())
+        if path
+        else hashlib.sha256(
+            returns.to_numpy().tobytes() + str(record["dates"]).encode()
+        ).hexdigest()
+    )
+    return publish_local(
+        Path(output_dir).expanduser().resolve(), identity + "|" + (title or ""), html, record
+    )
