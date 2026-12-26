@@ -47,6 +47,46 @@ Use **Download HTML**
 to save a standalone copy. Keep the folder private. It includes observations,
 HTML reports and JSON comparison data. Reusing a path and title refreshes that entry.
 
+## Open a report on the desktop
+
+With a graphical session, append `--open` to the inspection command. A
+single successful run requests its report. A batch requests the catalog
+when at least one input succeeds. Reopen a catalog without rerunning any
+analysis with `python -m ml4t.diagnostic.inspect --open --output-dir research/reports`.
+To open one entry, pass its generated HTML file to the same command.
+
+The command requests a graphical browser directly. A request does not
+establish that the page loaded. Check the window title and a chart before
+reporting delivery. Without a supported browser, the command reports a
+launch failure and gives the path. The report remains on disk. From a
+remote terminal, transfer the private folder securely to the desktop and
+open its index there.
+
+## Share selected aggregates with a local site
+
+Keep the HTML and companion JSON in the private report directory. Both
+contain sensitive data. Give an existing site renderer only the fields
+its owner approved. For example, using the report above:
+
+```python
+from ml4t.diagnostic.report_delivery import open_report, report_summary
+
+preview = report_summary(report, fields=("observations", "total_return"))
+# On the workstation, open_report(report) requests the local detail.
+```
+
+Other return fields include `cagr` and `sharpe_ratio`. For session amounts,
+select `net_pnl` and `currency`. Both formats support `max_drawdown` in
+the input units and the original sign convention. An unavailable field
+raises an error. Even aggregate values can disclose a strategy result.
+Apply the site's own review and minimum sample rules before sharing.
+
+Keep the lookup from your local run to the returned report path on the
+workstation. The helpers check catalog membership, the run ID and the
+HTML digest saved with the observations. Regenerate older individual
+reports to add that digest. These checks catch stale or mixed files.
+Use only trusted folders.
+
 ## Inspect profit and loss without starting capital
 
 When the producer saves signed currency increments, use a single strategy and

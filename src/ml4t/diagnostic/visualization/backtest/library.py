@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from ml4t.diagnostic.inspection import _run_id, _save
+from ml4t.diagnostic.report_delivery import _MARKER, _revision
 
 
 def _cell(value: float | None, fmt: str) -> str:
@@ -105,6 +106,7 @@ def publish_local(directory: Path, identity: str, report: str, record: dict[str,
         html = stage / output.name
         data = stage / (key + ".json")
         _save(html, report.replace("<body>", "<body>" + links, 1))
+        record["html_sha256"] = _revision(html)
         _save(data, json.dumps(record, allow_nan=False))
         lock = directory / ".report-update"
         try:
@@ -147,7 +149,6 @@ def _replace_all(directory: Path, staged: list[Path]) -> None:
         raise
 
 
-_MARKER = "<!doctype html><!-- ml4t diagnostic run library -->"
 _PAGE = (
     _MARKER
     + """
