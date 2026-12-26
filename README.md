@@ -18,7 +18,8 @@ signal-analysis workflow below needs no external service or special hardware.
 With the `backtest` and `viz` extras installed from this checkout, call
 `from ml4t.diagnostic import inspect_backtest` and then `report = inspect_backtest(result)`.
 Open the returned HTML file or `backtest-reports/index.html` to compare runs offline.
-A directory containing only dated daily returns works too. See the
+For routine jobs, call `record_backtest_report` after saving the result and check
+`report_coverage` against your completed runs. See the
 [report guide](docs/user-guide/backtest-tearsheets.md) for inputs and examples.
 
 ## The ML4T library ecosystem

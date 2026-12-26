@@ -77,7 +77,7 @@ from .evaluation.causality import (
 from .evaluation.validated_cv import ValidatedCrossValidation
 
 # Backtest inspection
-from .inspection import inspect_backtest
+from .inspection import inspect_backtest, record_backtest_report, report_coverage
 
 # Data quality integration
 from .integration.data_contract import (
@@ -129,6 +129,8 @@ __all__ = [
     # Signal Analysis
     "analyze_signal",
     "inspect_backtest",
+    "record_backtest_report",
+    "report_coverage",
     "analyze_prepared_signal",
     "SignalResult",
     # Cross-sectional feature profiles
