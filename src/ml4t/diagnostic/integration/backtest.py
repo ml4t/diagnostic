@@ -485,6 +485,17 @@ def profile_from_run_artifacts(
     artifact_dir = Path(backtest_dir)
     if not artifact_dir.is_dir():
         raise FileNotFoundError(artifact_dir)
+    missing: dict[str, str] = {}
+    if predictions_path is not None and not Path(predictions_path).is_file():
+        missing["requested_predictions"] = (
+            f"Missing predictions file {Path(predictions_path).name}. Using retained predictions if available."
+        )
+        predictions_path = None
+    if signals_path is not None and not Path(signals_path).is_file():
+        missing["requested_signals"] = (
+            f"Missing signals file {Path(signals_path).name}. Using retained signals or weights if available."
+        )
+        signals_path = None
     if any(
         (artifact_dir / name).exists()
         for name in ("manifest.json", "spec.yaml", "daily_pnl.parquet")
@@ -514,11 +525,12 @@ def profile_from_run_artifacts(
                 annualization_factor=periods_per_year,
                 returns_override=daily["return_pct"],
                 data_sources={
-                    "daily_pnl": "Only unverified daily returns are shown. Restore manifest.json and portfolio_state.parquet for full holdings verification."
+                    **missing,
+                    "daily_pnl": "Only unverified daily returns are shown. Restore manifest.json and portfolio_state.parquet for full holdings verification.",
                 },
             )
         result = BacktestResult.from_parquet(artifact_dir, recovery=True)
-        sources = {}
+        sources = missing.copy()
         override = None
         manifest_missing = any(d.code == "manifest_missing" for d in result.artifact_diagnostics)
         for diagnostic in result.artifact_diagnostics:
@@ -630,7 +642,7 @@ def profile_from_run_artifacts(
 
     # Prefer real artifacts when available; fall back to reconstruction.
     # Track provenance so the tearsheet can show data-source footnotes.
-    data_sources: dict[str, str] = {}
+    data_sources = missing.copy()
     if not trades_path.is_file():
         data_sources["trades"] = "unavailable (no trades.parquet)"
     override = None
@@ -714,10 +726,6 @@ def profile_from_run_artifacts(
     )
     if resolved_predictions_path is None:
         resolved_predictions_path = artifact_dir / "predictions.parquet"
-    if predictions_path is not None and not Path(predictions_path).is_file():
-        data_sources["predictions"] = "Missing predictions file " + Path(predictions_path).name
-    if signals_path is not None and not Path(signals_path).is_file():
-        data_sources["signals"] = "Missing signals file " + Path(signals_path).name
     if signals_path is not None:
         weights_df = _normalize_surface_from_feed_spec(
             _read_optional_frame(Path(signals_path)),
