@@ -795,7 +795,7 @@ def _record_tables(profile: BacktestProfile) -> str:
     return "".join(parts)
 
 
-def _data_notice(profile: BacktestProfile) -> str:
+def _data_notes(profile: BacktestProfile) -> list[str]:
     suggestions = []
     if profile.equity_df.is_empty():
         suggestions.append("daily_returns.parquet or equity.parquet for portfolio performance")
@@ -812,7 +812,7 @@ def _data_notice(profile: BacktestProfile) -> str:
     elif profile.predictions_df.schema.get("timestamp") == pl.Date and profile.result.trades:
         suggestions.append("prediction timestamps including time of day for trade alignment")
     notes = [
-        html_mod.escape(value)
+        value
         for key, value in profile.data_sources.items()
         if key in {"manifest", "daily_pnl", "benchmark"}
         or value.startswith("Declared component")
@@ -820,10 +820,14 @@ def _data_notice(profile: BacktestProfile) -> str:
         or value.startswith("Missing ")
     ]
     if profile.unpriced_fills is not None:
-        notes.append(html_mod.escape(profile.data_sources["fills"]))
+        notes.append(profile.data_sources["fills"])
     if suggestions:
         notes.append("More analysis is available with " + ", ".join(suggestions) + ".")
-    return " ".join(notes)
+    return notes
+
+
+def _data_notice(profile: BacktestProfile) -> str:
+    return " ".join(html_mod.escape(note) for note in _data_notes(profile))
 
 
 def generate_backtest_tearsheet(

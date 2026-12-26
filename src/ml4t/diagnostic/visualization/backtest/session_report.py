@@ -97,7 +97,7 @@ def session_report(record: dict[str, Any]) -> str:
         subtitle += f" · {sum(record['idle']):,} idle"
     note = "Drawdown starts from zero. Missing dates are excluded. No capital assumed."
     if "cost" not in record:
-        note += " Add gross or cost to investigate execution costs."
+        note += " " + " ".join(escape(n) for n in record["notes"])
     else:
         note += " Costs are included in net P&L. Negative costs represent savings."
     panels = [

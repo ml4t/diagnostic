@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -77,6 +78,26 @@ def _prepared_benchmark(profile: BacktestProfile, dates: pl.Series, notes: list[
     return None
 
 
+def _save(path: Path, text: str) -> None:
+    with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _run_id(identity: str) -> str:
+    return "run-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+
+
+def _file_identity(path: Path, currency: str | None, title: str | None) -> str:
+    unit = f"|{currency}" if currency is not None else ""
+    return str(path.resolve()) + unit + "|" + (title or "")
+
+
 def inspect_backtest(
     source: BacktestResult | Path | str | pl.DataFrame | pd.DataFrame | pd.Series,
     *,
@@ -115,6 +136,7 @@ def inspect_backtest(
     from ml4t.diagnostic.visualization.backtest.tearsheet import (
         _build_portfolio_analysis,
         _compute_portfolio_summary_metrics,
+        _data_notes,
         generate_backtest_tearsheet,
     )
 
@@ -144,8 +166,11 @@ def inspect_backtest(
                 "Currency inspection accepts observed sessions only. Omit return options."
             )
         record = session_record(source, pnl_currency, path, title)
+        record["notes"] = (
+            [] if "cost" in record else ["Add gross or cost to investigate execution costs."]
+        )
         identity = (
-            str(path.resolve()) + "|" + pnl_currency + "|" + (title or "")
+            _file_identity(path, pnl_currency, title)
             if path
             else json.dumps(record, allow_nan=False, sort_keys=True)
         )
@@ -239,6 +264,7 @@ def inspect_backtest(
         "source": label,
         "dates": [d.isoformat() for d in dates],
         "growth": growth.tolist(),
+        "notes": notes + (_data_notes(profile) if profile is not None else []),
         "periods_per_year": scale,
     }
     for key in ("total_return", "cagr", "sharpe_ratio", "max_drawdown"):
@@ -260,12 +286,17 @@ def inspect_backtest(
         workspaces=_extra_charts(profile, signal_panel, scale),
     )
     identity = (
-        str(path.resolve())
+        _file_identity(path, None, title)
         if path
         else hashlib.sha256(
             returns.to_numpy().tobytes() + str(record["dates"]).encode()
         ).hexdigest()
+        + "|"
+        + (title or "")
     )
     return publish_local(
-        Path(output_dir).expanduser().resolve(), identity + "|" + (title or ""), html, record
+        Path(output_dir).expanduser().resolve(),
+        identity,
+        html,
+        record,
     )

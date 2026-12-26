@@ -2,39 +2,28 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 from html import escape
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from typing import Any
 
-
-def _save(path: Path, text: str) -> None:
-    with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
-        temp = Path(stream.name)
-        try:
-            stream.write(text)
-            stream.close()
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
+from ml4t.diagnostic.inspection import _run_id, _save
 
 
 def _cell(value: float | None, fmt: str) -> str:
     return format(value, fmt) if value is not None and math.isfinite(value) else "N/A"
 
 
-def _index(directory: Path) -> str:
+def _index(directory: Path, incoming: Path) -> str:
     from .tearsheet import _plotly_js_tag
 
     rows = []
     traces = []
-    for file in sorted(
-        directory.glob("run-*.json"), key=lambda f: f.stat().st_mtime_ns, reverse=True
-    ):
+    previous = (p for p in directory.glob("run-*.json") if p.name != incoming.name)
+    for file in [incoming, *sorted(previous, key=lambda f: f.stat().st_mtime_ns, reverse=True)]:
         if (
             not re.fullmatch(r"run-[0-9a-f]{24}", file.stem)
             or not file.with_suffix(".html").exists()
@@ -42,6 +31,9 @@ def _index(directory: Path) -> str:
             continue
         item = json.loads(file.read_text(encoding="utf-8"))
         name = escape(item["title"])
+        description = escape(item["source"])
+        if item.get("status") == "partial":
+            description += " · Partial report"
         dates = item["dates"]
         sample = (
             f"{escape(dates[0][:10])} to {escape(dates[-1][:10])}" if dates else "No return series"
@@ -52,7 +44,7 @@ def _index(directory: Path) -> str:
             net = _cell(item["cumulative_pnl"][-1], ",.2f")
             loss = _cell(abs(item["max_drawdown"]), ",.2f")
             rows.append(f"""<tr><td></td><td><a href="{file.stem}.html">{name}</a>
-            <small>{escape(item["source"])}</small></td><td>{sample}<small>{len(dates):,} sessions</small></td>
+            <small>{description}</small></td><td>{sample}<small>{len(dates):,} sessions</small></td>
             <td>{currency} {net}</td><td>N/A</td><td>N/A</td><td>{currency} {loss}</td></tr>""")
             continue
         if dates:
@@ -61,7 +53,7 @@ def _index(directory: Path) -> str:
                 {"x": dates, "y": item["growth"], "name": name, "type": "scatter", "mode": "lines"}
             )
         rows.append(f"""<tr><td>{checkbox}</td><td><a href="{file.stem}.html">{name}</a>
-        <small>{escape(item["source"])}</small></td><td>{sample}<small>{len(dates):,} periods</small></td>
+        <small>{description}</small></td><td>{sample}<small>{len(dates):,} periods</small></td>
         <td>{_cell(item["total_return"], ".2%")}</td><td>{_cell(item["cagr"], ".2%")}</td>
         <td>{_cell(item["sharpe_ratio"], ".2f")}</td><td>{_cell(item["max_drawdown"], ".2%")}</td>
         </tr>""")
@@ -83,7 +75,7 @@ def publish_local(directory: Path, identity: str, report: str, record: dict[str,
                 raise FileExistsError(
                     f"Choose a dedicated report directory. Refusing to replace {index}"
                 )
-    key = "run-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+    key = _run_id(identity)
     output = directory / (key + ".html")
     links = f"""<nav style="padding:12px 4%;background:#132c40;color:white">
     <a style="color:inherit" href="index.html">All backtests</a>
@@ -107,10 +99,52 @@ def publish_local(directory: Path, identity: str, report: str, record: dict[str,
         setTimeout(()=>URL.revokeObjectURL(link.href),10000);
     }};
     </script>"""
-    _save(output, report.replace("<body>", "<body>" + links, 1))
-    _save(directory / (key + ".json"), json.dumps(record, allow_nan=False))
-    _save(index, _index(directory))
+    record = dict(record, run_id=key, status="partial" if record.get("notes") else "complete")
+    with TemporaryDirectory(dir=directory) as folder:
+        stage = Path(folder)
+        html = stage / output.name
+        data = stage / (key + ".json")
+        _save(html, report.replace("<body>", "<body>" + links, 1))
+        _save(data, json.dumps(record, allow_nan=False))
+        lock = directory / ".report-update"
+        try:
+            lock.mkdir()
+        except FileExistsError as exc:
+            raise BlockingIOError(
+                "Another report is updating this library. Retry after it finishes."
+            ) from exc
+        try:
+            _save(stage / index.name, _index(directory, data))
+            _replace_all(directory, [html, data, stage / index.name])
+        finally:
+            lock.rmdir()
     return output
+
+
+def _replace_all(directory: Path, staged: list[Path]) -> None:
+    """Keep previous versions until every replacement, including the index, succeeds."""
+    import shutil
+
+    updated: list[tuple[Path, Path | None]] = []
+    try:
+        for candidate in staged:
+            target = directory / candidate.name
+            backup = None
+            if target.exists():
+                backup = candidate.with_suffix(".previous" + candidate.suffix)
+                try:
+                    backup.hardlink_to(target)
+                except OSError:
+                    shutil.copy2(target, backup)
+            candidate.replace(target)
+            updated.append((target, backup))
+    except BaseException:
+        for target, backup in reversed(updated):
+            if backup is None:
+                target.unlink(missing_ok=True)
+            else:
+                backup.replace(target)
+        raise
 
 
 _MARKER = "<!doctype html><!-- ml4t diagnostic run library -->"

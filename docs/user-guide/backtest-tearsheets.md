@@ -88,7 +88,36 @@ data notice to see what is missing. A partial export can have unverified
 daily returns if its equity or holdings provenance was lost. Restore the
 original artifacts before relying on those figures. Invalid present components
 and incompatible dates are errors. An absent observation is never a zero return.
-The library does not watch directories, contact providers or publish results.
+If an explicitly requested signal or prediction file is absent, inspection
+also looks for the run's retained inputs and identifies the missing file.
+Inspect the notice before comparing runs. An available weights table
+describes allocations and cannot establish predictive skill.
+
+## Check batch outcomes
+
+The CLI prints the generated file locations and input notes. It also writes
+one local `outcomes/<run_id>.json` per input. The ID follows the resolved
+source path and, for P&L, the currency. Read the latest outcome before
+opening an older file. A failed refresh leaves the previous working report
+in the library.
+
+| Status | Meaning |
+|---|---|
+| `complete` | Inspection completed with no additional input notes for this mode. |
+| `partial` | Use the report now. Read `notes` for unavailable panels or limitations. |
+| `failed` | This attempt produced no new report. Read `error` and correct the input or destination. |
+
+The command continues with the remaining paths and exits with a nonzero
+status if a run failed. The Python API still returns the HTML path and
+raises on invalid input. Its companion JSON includes `run_id`, `status`
+and `notes`. Keep these files private alongside the HTML.
+
+Use a dedicated local output directory. Only one writer can update an
+index at a time. After a reported write failure the previous files are
+restored. If a process is forcibly terminated during publication, inspect
+the files and confirm no writer is active before clearing a leftover
+`.report-update` directory. The library does not watch directories,
+contact providers or publish results.
 
 ## Generate an HTML report
 
