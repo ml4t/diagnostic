@@ -582,9 +582,15 @@ def profile_from_run_artifacts(
                 Path(signals_path) if signals_path else artifact_dir / "signals.parquet"
             ),
         )
-    course = (artifact_dir / "07_backtest.parquet").is_file() and not (
-        artifact_dir / "daily_returns.parquet"
-    ).exists()
+    # A course export can retain the account and executions without the period table.
+    components = ("equity.parquet", "trades.parquet", "fills.parquet", "portfolio_state.parquet")
+    course = not (artifact_dir / "daily_returns.parquet").exists() and (
+        (artifact_dir / "07_backtest.parquet").is_file()
+        or (
+            any((artifact_dir / f"07_backtest_{name}").is_file() for name in components)
+            and not any((artifact_dir / name).is_file() for name in components)
+        )
+    )
     prefix = "07_backtest_" if course else ""
     trades_path = artifact_dir / f"{prefix}trades.parquet"
     trades_df = _read_optional_frame(trades_path)
@@ -629,9 +635,19 @@ def profile_from_run_artifacts(
         data_sources["trades"] = "unavailable (no trades.parquet)"
     override = None
 
-    equity_path = artifact_dir / "equity.parquet"
-    if equity_path.exists() and not course:
+    initial_capital = None
+    if course and daily_returns_df.is_empty():
+        data_sources["periods"] = (
+            "Missing 07_backtest.parquet with net period returns and the course benchmark. "
+            "Account performance requires at least two recorded equity values."
+        )
+    equity_path = artifact_dir / f"{prefix}equity.parquet"
+    if equity_path.is_file() and (not course or daily_returns_df.is_empty()):
         equity_curve = _equity_curve_from_parquet(equity_path)
+        if course and equity_curve:
+            # The first value is a baseline, not an observed zero-return period.
+            initial_capital = equity_curve[0][1]
+            equity_curve = equity_curve[1:]
         data_sources["equity"] = "artifact"
     else:
         if not daily_returns_df.is_empty():
@@ -683,6 +699,7 @@ def profile_from_run_artifacts(
 
     result = BacktestResult(
         trades=_trades_from_dataframe(trades_df),
+        initial_capital=initial_capital,
         equity_curve=equity_curve,
         fills=fills,
         metrics={},

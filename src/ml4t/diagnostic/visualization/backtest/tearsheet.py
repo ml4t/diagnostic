@@ -86,25 +86,6 @@ def _decode_bdata(obj: Any) -> Any:
     return obj
 
 
-class _PlotlyEncoder(json.JSONEncoder):
-    """JSON encoder that handles datetime, date, numpy, and Polars types."""
-
-    def default(self, o: Any) -> Any:
-        from datetime import date, datetime
-
-        if isinstance(o, datetime):
-            return o.isoformat()
-        if isinstance(o, date):
-            return o.isoformat()
-        if isinstance(o, np.integer):
-            return int(o)
-        if isinstance(o, np.floating):
-            return float(o)
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        return super().default(o)
-
-
 def _figure_to_clean_html(fig: go.Figure, config: dict[str, Any] | None = None) -> str:
     """Serialize a Plotly figure to an HTML div with plain JSON data.
 
@@ -113,11 +94,14 @@ def _figure_to_clean_html(fig: go.Figure, config: dict[str, Any] | None = None) 
     """
     import uuid
 
+    from plotly.utils import PlotlyJSONEncoder
+
+    # Plain ndarray.tolist() turns datetime64[ns] axes into integer nanoseconds.
     fig_dict = _decode_bdata(fig.to_plotly_json())
     div_id = str(uuid.uuid4())
     cfg = json.dumps(config or {"responsive": True, "displayModeBar": False})
-    data_json = json.dumps(fig_dict.get("data", []), cls=_PlotlyEncoder)
-    layout_json = json.dumps(fig_dict.get("layout", {}), cls=_PlotlyEncoder)
+    data_json = json.dumps(fig_dict.get("data", []), cls=PlotlyJSONEncoder)
+    layout_json = json.dumps(fig_dict.get("layout", {}), cls=PlotlyJSONEncoder)
 
     data_json = data_json.replace("<", r"\u003c")
     layout_json = layout_json.replace("<", r"\u003c")

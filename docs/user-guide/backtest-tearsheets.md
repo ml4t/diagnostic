@@ -44,7 +44,7 @@ HTML reports and JSON comparison data. Reusing a path and title refreshes that e
 | Live Backtest result or its `to_parquet` directory | Returns, recorded trades, costs and account exposures where available. Capture `holdings_sampling="bar"` for position analysis. |
 | Research directory with `daily_returns.parquet` or `equity.parquet` | Performance and drawdowns. Add `trades.parquet`, `fills.parquet` and `portfolio_state.parquet` independently. |
 | Dated pandas Series, pandas or Polars frame, or return parquet | Supply `date` or `timestamp` and a decimal `daily_return`, `net_return`, `return`, `returns` or `return_pct`. Set `periods_per_year=12` for monthly returns. |
-| Course directory with `07_backtest.parquet` | Uses net period returns and the benchmark on that clock. Reads corresponding `07_backtest_` trade, fill and portfolio state files. |
+| Course directory with `07_backtest.parquet` | Uses net period returns and the benchmark on that clock. Reads corresponding `07_backtest_` trade, fill and portfolio state files. If the period table is missing, performance starts at the first recorded `07_backtest_equity.parquet` value. Other available records remain usable independently. |
 | Dated `benchmark=` Series or `benchmark_return` column | Comparison on matching strategy dates. Unlabelled arrays must already be in observation order. |
 | `predictions.parquet` and optional signals or weights | Prediction diagnostics where outcomes are available. Weights alone cannot establish model skill. |
 | `signal_panel=` | Pass the [prepared Alphalens panel](migration.md) to add returns, information coefficient and turnover charts. |

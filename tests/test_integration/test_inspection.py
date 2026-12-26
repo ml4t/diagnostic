@@ -108,6 +108,22 @@ def test_native_capture_survives_missing_files_but_rejects_corruption(tmp_path):
         inspect_backtest(export, output_dir=site)
 
 
+def test_course_without_period_file_uses_recorded_account_and_discloses_missing_benchmark(tmp_path):
+    import json
+
+    from ml4t.diagnostic import inspect_backtest
+
+    observations().select(
+        "timestamp", (100 * (1 + pl.col("daily_return")).cum_prod()).alias("equity")
+    ).write_parquet(tmp_path / "07_backtest_equity.parquet")
+    page = inspect_backtest(tmp_path, output_dir=tmp_path / "reports", periods_per_year=12)
+    record = json.loads(page.with_suffix(".json").read_text())
+    np.testing.assert_allclose(
+        record["growth"], (1 + observations()["daily_return"].to_numpy()[1:]).cumprod() - 1
+    )
+    assert "Missing 07_backtest.parquet" in page.read_text()
+
+
 def test_course_net_periods_and_missing_optional_file(tmp_path):
     import json
 
