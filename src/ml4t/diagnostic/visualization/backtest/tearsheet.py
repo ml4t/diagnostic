@@ -1377,16 +1377,31 @@ def _generate_sections(
             rendered_sections.append((section, section_html))
 
     dashboard = _build_dashboard_model(template, preset, rendered_sections)
+    _add_workspaces(dashboard, workspaces)
+    return _render_dashboard_shell(template, dashboard)
+
+
+def _add_workspaces(
+    dashboard: BacktestDashboardModel, workspaces: dict[str, list[go.Figure]] | None
+) -> None:
     for i, (name, figures) in enumerate((workspaces or {}).items()):
         workspace = BacktestWorkspaceContent(BacktestWorkspaceSpec(f"analysis-{i}", name))
         for j, figure in enumerate(figures):
             section = TearsheetSection(f"analysis-{i}-{j}", name)
             chart = _figure_to_clean_html(figure)
+            meta = figure.layout.meta
+            note = meta.get("workspace_note") if isinstance(meta, dict) else None
+            caption = (
+                f'<p class="workspace-note">{html_mod.escape(note)}</p>'
+                if isinstance(note, str)
+                else ""
+            )
             workspace.sections.append(
-                BacktestSectionContent(section, f'<div class="chart-container">{chart}</div>')
+                BacktestSectionContent(
+                    section, f'{caption}<div class="chart-container">{chart}</div>'
+                )
             )
         dashboard.workspaces.append(workspace)
-    return _render_dashboard_shell(template, dashboard)
 
 
 def _generate_section(
@@ -2235,7 +2250,15 @@ def _render_validity_card(ctx: _SectionContext) -> str | None:
         return None
     from .overview_elements import create_validity_card_html
 
-    return create_validity_card_html(ctx.metrics)
+    card = create_validity_card_html(ctx.metrics)
+    if not card or ctx.metrics.get("dsr_probability") is None:
+        return card
+    source = (
+        "Estimated from this return series only. No adjustment for repeated trials."
+        if ctx.metrics.get("single_strategy_psr")
+        else "Supplied score. Check the original trial sample and selection procedure."
+    )
+    return f"<p>{source} Annualization uses {ctx.periods_per_year} periods per year.</p>{card}"
 
 
 def _render_activity_strip(ctx: _SectionContext) -> str | None:

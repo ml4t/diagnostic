@@ -156,7 +156,9 @@ def _composed_sheet(
         by_group=False if summary else bool(by_group),
         date_grid=grid,
     )
-    periods = get_forward_returns_columns(factor_data.columns, require_exact_day_multiple=True)
+    periods = get_forward_returns_columns(
+        panel.metadata["return_columns"], require_exact_day_multiple=True
+    )
     lags = timedelta_strings_to_integers(periods)
     turnover = TurnoverAnalysisResult.from_observations(
         panel.quantile_turnover(lags=lags, date_grid=grid),
@@ -362,7 +364,9 @@ def create_turnover_tear_sheet(
     _flags(return_fig=return_fig, set_context=set_context)
     panel, _ = _prepared(factor_data)
     periods = (
-        get_forward_returns_columns(factor_data.columns, require_exact_day_multiple=True)
+        get_forward_returns_columns(
+            panel.metadata["return_columns"], require_exact_day_multiple=True
+        )
         if turnover_periods is None
         else turnover_periods
     )

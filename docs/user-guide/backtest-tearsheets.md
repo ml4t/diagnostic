@@ -109,6 +109,36 @@ also looks for the run's retained inputs and identifies the missing file.
 Inspect the notice before comparing runs. An available weights table
 describes allocations and cannot establish predictive skill.
 
+## Connect signals to a portfolio report
+
+Pass a [prepared factor panel](migration.md#alphalens-factor-analysis) as
+`signal_panel=` to `inspect_backtest`. Use a pandas index named `date` and
+`asset`, the original `factor` and `factor_quantile`, and forward returns
+labelled by their actual horizons, such as `1D` and `5D`. The same argument
+works with a currency ledger. Keep the producer's session clock and factor
+direction explicit.
+
+Open **Signals** to inspect returns by quantile, information coefficients
+and turnover. The caption and `signal_coverage` in the report JSON give the
+panel size, outcomes by horizon and overlap with the account by calendar
+date. The plots use the full prepared panel. With no shared dates, the
+report omits the panel and explains why. Overlap alone cannot establish
+which forecasts led to fills.
+
+For a return history, check **Validation** for the observation count,
+annualization and score source. The automatic probabilistic Sharpe ratio
+concerns one strategy. To assess selection across trials, compute
+`deflated_sharpe_ratio` from the actual trial returns and pass its
+`probability` as `metrics={"dsr_probability": score}`. Keep the cohort
+and evaluation assumptions with the run. A currency ledger alone supplies
+no return denominator for this inference.
+
+| Research question | Where to look |
+|---|---|
+| Which holdings and transactions drove the outcome? | Inspect the captured portfolio with bar holdings and fills. Use [account reports](migration.md#pyfolio-portfolio-and-performance-analysis) for round trips and capacity. |
+| What happened around individual events? | Use [the Alphalens event sheets](migration.md#alphalens-factor-analysis) with dated events and the corresponding prices. |
+| How sensitive are benchmark or tail metrics to definitions? | Compare [metric definitions and inputs](empyrical-migration.md) before interpreting differences. |
+
 ## Check batch outcomes
 
 The CLI prints the generated file locations and input notes. It also writes
