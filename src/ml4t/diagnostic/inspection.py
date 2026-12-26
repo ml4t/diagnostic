@@ -123,8 +123,9 @@ def inspect_backtest(
 
     For signed session amounts pass pnl_currency (for example "USD") and
     a frame or CSV/Parquet file with session and net columns. Optional gross,
-    cost and boolean idle columns describe the same sessions. This mode
-    never annualizes amounts or infers a return series.
+    cost and boolean idle columns describe the same sessions. Use positions,
+    orders and filled_orders for per-session counts. This mode never
+    annualizes amounts or infers a return series.
 
     signal_panel accepts a prepared Alphalens panel. factor_data supplies
     benchmark factors on the exact return clock. Use metrics for a trial-cohort
@@ -264,6 +265,7 @@ def inspect_backtest(
         "source": label,
         "dates": [d.isoformat() for d in dates],
         "growth": growth.tolist(),
+        "returns": returns.to_list(),
         "notes": notes + (_data_notes(profile) if profile is not None else []),
         "periods_per_year": scale,
     }

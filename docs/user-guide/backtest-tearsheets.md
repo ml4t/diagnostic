@@ -30,10 +30,20 @@ For retained directories or return files, run the following with your own paths.
 python -m ml4t.diagnostic.inspect runs/first runs/second --output-dir research/reports
 ```
 
-Open `index.html` directly. Search by name or date, tick runs to overlay growth
-from each run's own start, then open a row. The selector zooms dated charts
-across tabs. Metrics always cover the full sample. Headline drawdown is a
-positive loss magnitude and the underwater path is signed. Use **Download HTML**
+Open `index.html` in a browser and select a run by name. For a comparison,
+tick the reference first, then the other runs. The catalog shows each full
+sample. The charts below it use the exact timestamps present in every selected
+run. Adjust **Compare from** and **Through** to recompute totals and signed
+drawdowns on that intersection. Each unmatched count covers observations
+dropped from that run within the window. The catalog reports drawdown as a
+positive loss magnitude.
+
+Compare like with like. Diagnostic checks the currency or the number of return
+periods per year. You need to check the trading clock, capital, costs and
+source of the results before deciding whether two runs are comparable.
+Regenerate older reports if the catalog lacks the original returns.
+In an individual return report, zooming a chart keeps full-sample metrics.
+Use **Download HTML**
 to save a standalone copy. Keep the folder private. It includes observations,
 HTML reports and JSON comparison data. Reusing a path and title refreshes that entry.
 
@@ -63,10 +73,16 @@ resolve timestamps to session dates. Declare `idle=true` only for a confirmed
 inactive session with zero P&L. Blank amounts on that row count as zero.
 January 6 is absent in this example and stays unobserved.
 
-The performance tab starts at zero. The first loss creates a drawdown of
-USD 9 and the last observation brings cumulative net P&L to USD 4. The
-session tab shows how much each observation contributes. Optional costs
-equal gross minus net, including negative costs when execution improves the
+The first loss creates a drawdown of USD 9 from the zero starting balance.
+The final cumulative net P&L is USD 4. Click a point on either path to
+inspect that date. Use **Previous** and **Next** to step through observed
+sessions. The bars show nearby sessions. A triangle marks a capped bar.
+Hover for its actual value, select **Full scale** to see the extreme, or use
+**Reset view** to restore the original window and scale.
+
+Supply any of `positions`, `orders` and `filled_orders` as nonnegative integer
+counts for each session. Count distinct orders with fills among that session's
+orders. Optional costs equal gross minus net, including negative costs when execution improves the
 result. If you supply both `gross` and `cost`, they must reconcile to `net`
 on each date. Use consistent precision. No cost is deducted again.
 
