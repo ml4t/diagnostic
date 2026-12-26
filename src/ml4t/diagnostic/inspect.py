@@ -7,8 +7,7 @@ from pathlib import Path
 import polars as pl
 
 from ml4t.diagnostic import inspect_backtest
-from ml4t.diagnostic.inspection import _file_identity
-from ml4t.diagnostic.visualization.backtest.library import _run_id, _save
+from ml4t.diagnostic.inspection import _file_identity, _run_id, _save
 
 
 def main() -> None:

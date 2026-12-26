@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -75,6 +76,21 @@ def _prepared_benchmark(profile: BacktestProfile, dates: pl.Series, notes: list[
         "Benchmark periods differ from the report clock. Supply benchmark returns aligned to the report dates."
     )
     return None
+
+
+def _save(path: Path, text: str) -> None:
+    with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _run_id(identity: str) -> str:
+    return "run-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
 
 
 def _file_identity(path: Path, currency: str | None, title: str | None) -> str:

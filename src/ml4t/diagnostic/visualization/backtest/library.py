@@ -2,25 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 from html import escape
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from typing import Any
 
-
-def _save(path: Path, text: str) -> None:
-    with NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
-        temp = Path(stream.name)
-        try:
-            stream.write(text)
-            stream.close()
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
+from ml4t.diagnostic.inspection import _run_id, _save
 
 
 def _cell(value: float | None, fmt: str) -> str:
@@ -73,10 +63,6 @@ def _index(directory: Path, incoming: Path) -> str:
         .replace("/*series*/", data)
         .replace("<!--rows-->", "".join(rows))
     )
-
-
-def _run_id(identity: str) -> str:
-    return "run-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
 
 
 def publish_local(directory: Path, identity: str, report: str, record: dict[str, Any]) -> Path:
