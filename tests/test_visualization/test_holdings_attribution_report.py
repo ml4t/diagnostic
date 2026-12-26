@@ -174,6 +174,7 @@ def test_public_report_retains_values_and_readable_nonoverlapping_labels_in_brow
                         const ticks=Array.from(p.querySelectorAll('.xtick text,.xtitle'));
                         return {
                             text:labels.map(t=>({size:parseFloat(getComputedStyle(t).fontSize),family:getComputedStyle(t).fontFamily})),
+                            dates: Array.from(p.data[0].x, x=>String(x).slice(0,19)),
                             clipped:labels.some(t=>{const b=t.getBoundingClientRect(); return b.left<bounds.left-2 || b.right>bounds.right+2 || b.top<bounds.top-2 || b.bottom>bounds.bottom+2}),
                             overlap:Array.from(p.querySelectorAll('.legendtext')).some(t=>ticks.some(a=>overlaps(t.getBoundingClientRect(),a.getBoundingClientRect()))),
                             traces:p.data.map(t=>({name:t.name,y:Array.from(t.y)}))
@@ -187,6 +188,7 @@ def test_public_report_retains_values_and_readable_nonoverlapping_labels_in_brow
     assert actual["prose"] == 13
     assert len(actual["charts"]) == 2
     for chart in actual["charts"]:
+        assert chart["dates"] == ["2025-07-07T20:00:00", "2025-07-08T20:00:00"]
         assert not chart["clipped"] and not chart["overlap"]
         assert all(label["size"] == 14 and "DM Sans" in label["family"] for label in chart["text"])
     traces = {t["name"]: t["y"] for chart in actual["charts"] for t in chart["traces"]}

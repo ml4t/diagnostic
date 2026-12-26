@@ -23,6 +23,15 @@ Statistical validation and diagnostics for ML-based quantitative trading workflo
 | Plotly reporting and tearsheets | `src/ml4t/diagnostic/visualization/` |
 | Result schemas and summaries | `src/ml4t/diagnostic/results/` |
 
+## Delivering backtest analysis
+
+For substantive backtest analysis, call `ml4t.diagnostic.inspect_backtest(result)`
+or pass the retained run directory. Supply the actual observation frequency.
+Open the returned file offline, check the date range, return, drawdown and applicable
+tabs against the source, then give the user the working report link and name any
+missing analysis. Preserve useful partial runs. Keep private accounts out of Git.
+See [Inspect a backtest](docs/user-guide/backtest-tearsheets.md).
+
 ## High-Value Entry Points
 
 ```python

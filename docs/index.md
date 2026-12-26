@@ -6,6 +6,9 @@ quantitative trading workflows.
 `ml4t.diagnostic` tests signals, models, and backtest results for leakage,
 overfitting, and multiple-testing bias within the ML4T package suite.
 
+**Have a backtest?** [Inspect a live result, saved run or dated returns](user-guide/backtest-tearsheets.md).
+Open the local report, compare strategies and see which additional inputs unlock more analysis.
+
 ## Start with an executable check
 
 This example asks whether the best of three strategy variants remains

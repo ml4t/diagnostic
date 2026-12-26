@@ -837,9 +837,7 @@ def create_executive_summary_html(
     thresholds: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     """Create a dense HTML executive strip for first-page tearsheet use."""
-    if thresholds is None:
-        thresholds = DEFAULT_THRESHOLDS
-
+    thresholds = _report_thresholds(metrics, thresholds)
     if selected_metrics is None:
         selected_metrics = [
             "total_return",
@@ -904,6 +902,20 @@ def create_executive_summary_html(
     """
 
 
+def _report_thresholds(metrics, thresholds):
+    if thresholds is None:
+        thresholds = DEFAULT_THRESHOLDS
+    if metrics.get("single_strategy_psr"):
+        thresholds = {
+            **thresholds,
+            "dsr_probability": {
+                **thresholds["dsr_probability"],
+                "label": "Probabilistic Sharpe Ratio",
+            },
+        }
+    return thresholds
+
+
 def create_key_metrics_table_html(
     metrics: dict[str, float],
     *,
@@ -917,8 +929,7 @@ def create_key_metrics_table_html(
     Uses CSS grid with tight label:value pairs grouped by category.
     Each group renders as a column in a multi-column grid.
     """
-    if thresholds is None:
-        thresholds = DEFAULT_THRESHOLDS
+    thresholds = _report_thresholds(metrics, thresholds)
 
     group_html_parts: list[str] = []
     for group_name, metric_names in SUMMARY_TABLE_GROUPS:
