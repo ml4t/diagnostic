@@ -825,6 +825,8 @@ def _data_notice(profile: BacktestProfile) -> str:
         suggestions.append("bar holdings capture for positions")
     if not profile.has_predictions:
         suggestions.append("predictions.parquet for signal diagnostics")
+    elif profile.predictions_df.schema.get("timestamp") == pl.Date and profile.result.trades:
+        suggestions.append("prediction timestamps including time of day for trade alignment")
     notes = [
         html_mod.escape(value)
         for key, value in profile.data_sources.items()

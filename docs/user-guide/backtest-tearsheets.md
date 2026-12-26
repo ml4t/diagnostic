@@ -6,9 +6,18 @@ This entry point requires the updated source. From the Diagnostic checkout,
 install the extras with `uv sync --extra viz --extra backtest`.
 
 ```python
+import numpy as np
+import pandas as pd
+
 from ml4t.diagnostic import inspect_backtest
 
-report = inspect_backtest(result, title="Momentum", output_dir="research/reports")
+# Replace this sample with the result of Engine.run() or its export directory.
+sample = pd.Series(
+    np.random.default_rng(42).normal(0.0005, 0.01, 300),
+    index=pd.bdate_range("2024-01-02", periods=300),
+)
+report = inspect_backtest(sample, title="Sample strategy", output_dir="research/reports")
+assert report.is_file() and report.with_name("index.html").is_file()
 print(report.as_uri())
 print(report.with_name("index.html").as_uri())
 ```
@@ -77,9 +86,7 @@ assert "plotly" in html.lower()
 print(f"Wrote {output}")
 ```
 
-The file-existence and Plotly assertions check that rendering completed.
-Inspect reported Sharpe, drawdown, and trial count against your source
-backtest; HTML generation does not validate supplied metrics.
+Open the file and compare Sharpe, drawdown and any reported trial count with the source.
 
 Automatic statistical validation from one return series uses the single-strategy
 Probabilistic Sharpe Ratio (PSR). Supplying `n_trials` alone cannot estimate the

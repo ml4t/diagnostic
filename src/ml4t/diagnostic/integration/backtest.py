@@ -603,7 +603,7 @@ def profile_from_run_artifacts(
         trades_df=trades_df,
         weights_df=weights_df,
     )
-    if course or (trades_df.is_empty() and weights_df.is_empty()):
+    if course or daily_returns_df.is_empty() or (trades_df.is_empty() and weights_df.is_empty()):
         active_start = None
     if active_start is not None:
         daily_returns_df = _trim_dataframe_from_timestamp(
@@ -1211,21 +1211,6 @@ def _first_present_column(df: pl.DataFrame, candidates: Sequence[str]) -> str | 
         if candidate in df.columns:
             return candidate
     return None
-
-
-def _align_timestamp_precision(*dfs: pl.DataFrame) -> tuple[pl.DataFrame, ...]:
-    """Cast all DataFrames' timestamp column to microsecond precision.
-
-    Polars join requires matching dtypes; Parquet files from different
-    sources may use datetime[ms] vs datetime[μs].
-    """
-    out = []
-    target = pl.Datetime("us")
-    for df in dfs:
-        if "timestamp" in df.columns and df["timestamp"].dtype != target:
-            df = df.with_columns(pl.col("timestamp").cast(target))
-        out.append(df)
-    return tuple(out)
 
 
 def _build_strategy_metadata(

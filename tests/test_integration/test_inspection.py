@@ -177,3 +177,28 @@ def test_offline_search_comparison_and_linked_window(tmp_path):
         page.wait_for_selector(".workspace-panel.is-active .scatterlayer")
         browser.close()
     assert not errors
+
+
+def test_prediction_one_nanosecond_after_entry_is_never_backdated(tmp_path):
+    pl.DataFrame(
+        {
+            "symbol": ["A"],
+            "entry_time": [pd.Timestamp("2025-02-03 14:00:00")],
+            "exit_time": [pd.Timestamp("2025-02-03 14:02:00")],
+            "entry_price": [1.0],
+            "exit_price": [2.0],
+            "quantity": [1.0],
+            "pnl": [1.0],
+            "pnl_percent": [1.0],
+            "bars_held": [2],
+        }
+    ).write_parquet(tmp_path / "trades.parquet")
+    instant = pd.Timestamp("2025-02-03 14:00:00", tz="UTC").value
+    pl.DataFrame(
+        {"asset": ["A", "A"], "score": [1.0, 7.0], "timestamp": [instant - 1, instant + 1]}
+    ).with_columns(pl.col("timestamp").cast(pl.Datetime("ns", "UTC"))).write_parquet(
+        tmp_path / "predictions.parquet"
+    )
+    trades = profile_from_run_artifacts(tmp_path).prediction_enriched_trades_df
+    assert trades["entry_prediction_value"].to_list() == [1.0]
+    assert trades["exit_prediction_value"].to_list() == [7.0]
