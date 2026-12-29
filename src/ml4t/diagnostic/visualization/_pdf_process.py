@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -384,6 +384,23 @@ class _OwnedProcesses:
             # Final progress can be read after the interpreter has already exited.
             pass
 
+    def _kill_group(self, group: int) -> None:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except PermissionError as error:
+            members = []
+            for member in self.observed.values():
+                with suppress(OSError, psutil.Error):
+                    if member.is_running() and os.getpgid(member.pid) == group:
+                        members.append(
+                            f"pid={member.pid} uid={member.uids().effective} status={member.status()}"
+                        )
+            error.add_note(
+                f"PDF SIGKILL denied: pgid={group} caller_uid={os.geteuid()} "
+                f"observed_members={members}"
+            )
+            raise
+
     def terminate(self) -> None:
         self.observe()
         if self.job is not None:
@@ -398,7 +415,7 @@ class _OwnedProcesses:
                         continue
                     group = os.getpgid(process.pid)
                     if group == process.pid:
-                        os.killpg(group, signal.SIGKILL)
+                        self._kill_group(group)
                     else:
                         process.kill()
                 except (psutil.NoSuchProcess, ProcessLookupError):

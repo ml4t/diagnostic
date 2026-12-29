@@ -192,7 +192,12 @@ jobs:
           prefix = "tests/test_visualization/test_pdf_process_ownership.py::"
           names = ["test_external_native_exit_hold_cannot_bypass_kernel_cleanup_budget", "test_browser_pipe_shutdown_does_not_change_a_pending_inherited_read", "test_loaded_renderer_document_setup_does_not_require_a_page_event", "test_renderer_preload_keeps_the_outer_render_budget_for_a_slow_valid_script", "test_browser_output_shutdown_does_not_block_a_pending_inherited_write"]
           if variant == "fixed":
-              names += ["test_browser_pipe_close_releases_its_idle_reader_without_peer_output", "test_browser_partial_utf8_frame_does_not_block_nonblocking_reads"]
+              names += [
+                  "test_browser_pipe_close_releases_its_idle_reader_without_peer_output",
+                  "test_browser_partial_utf8_frame_does_not_block_nonblocking_reads",
+                  "test_pending_command_is_not_reported_as_written_before_the_reader_drains_it",
+                  "test_exporter_reusing_the_blocked_initial_target_still_fails",
+              ]
           code = pytest.main(["--noconftest", "--rootdir", str(Path.cwd()), "-c", ".github/qualification/installed.ini", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "-s", "--timeout", "120", "--junitxml", str(report), "--basetemp", str(output / "tmp"), *[prefix + name for name in names]])
           cases = list(ET.parse(report).iter("testcase"))
           assert len(cases) == len(names) and all(case.find("skipped") is None for case in cases)

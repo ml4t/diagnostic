@@ -1843,12 +1843,112 @@ def test_exporter_reusing_the_blocked_initial_target_still_fails(tmp_path):
 """
     anchor = "_pdf_process._BOOTSTRAP=patch+chr(10)+_pdf_process._BOOTSTRAP"
     probe = _PROBE.replace(anchor, anchor + fault)
+    capture = r"""
+            original_write_bytes=os.write
+            def capture_write(fd, data):
+                count=original_write_bytes(fd,data)
+                if owned_pipe_descriptors.get(fd)==0 and not observed.with_suffix('.wire').exists():
+                    message=json.loads(data.rstrip(bytes(1)))
+                    endpoints=sorted(owned_pipe_descriptors)
+                    if os.name=='nt':
+                        import msvcrt
+                        endpoints=sorted(msvcrt.get_osfhandle(item) for item in endpoints)
+                    observed.with_suffix('.wire').write_text(json.dumps({
+                        'method':message['method'], 'endpoints':endpoints,
+                        'browser':self.subprocess.pid, 'worker':os.getpid()}))
+                return count
+            os.write=capture_write
+"""
+    marker = "        return result\n    Browser.populate_targets=populate"
+    probe = probe.replace(marker, capture + marker)
     target = tmp_path / "report.pdf"
     with pytest.raises(AssertionError, match="exceeded its progress deadline"):
         _run_pdf_probe(probe, ["unresponsive_startup", str(target), "0"])
     observation = json.loads(target.with_suffix(".processes.fault.json").read_text())
     assert observation == {"stage": "initial_page_command_unresponsive"}
+    error = json.loads(target.with_suffix(".processes.error.json").read_text())
+    prefix = "PDF cancellation: "
+    records = [
+        json.loads(line.removeprefix(prefix))
+        for line in error["message"].splitlines()
+        if line.startswith(prefix)
+    ]
+    assert len(records) == 1
+    record = records[0]
+    wire = json.loads(target.with_suffix(".processes.wire").read_text())
+    assert record["browser_pid"] == wire["browser"] and record["browser_running"]
+    assert record["worker_pid"] == wire["worker"]
+    assert record["method"] == wire["method"] and record["write_returned"]
+    assert sorted(record["pipe_endpoints"].values()) == wire["endpoints"]
+    assert "params" not in record
+    if sys.platform == "win32":
+        handles = [
+            json.loads(line.removeprefix("PDF launch handles: "))
+            for line in error["message"].splitlines()
+            if line.startswith("PDF launch handles: ")
+        ]
+        assert handles == [record["pipe_endpoints"]]
     assert not target.exists()
+
+
+def test_pending_command_is_not_reported_as_written_before_the_reader_drains_it():
+    pytest.importorskip("kaleido")
+    script = """
+import os, threading
+from ml4t.diagnostic.visualization._pdf_worker import _RendererPipe
+
+channel = _RendererPipe()
+channel.open()
+message = {"method": "Runtime.evaluate", "params": {"expression": "x" * 2_000_000}}
+writer = threading.Thread(target=channel.write_json, args=(message,), daemon=True)
+writer.start()
+reader = channel.from_choreo_to_external
+assert os.read(reader, 1) == b"{"
+assert writer.is_alive()
+assert channel.last_write == ("Runtime.evaluate", False)
+while True:
+    chunk = os.read(reader, 65536)
+    assert chunk
+    if chunk.endswith(bytes(1)):
+        break
+writer.join(timeout=5)
+assert not writer.is_alive()
+assert channel.last_write == ("Runtime.evaluate", True)
+channel.close()
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=30)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups required")
+def test_denied_group_cleanup_preserves_error_and_identifies_owned_members():
+    # Audit hooks cannot be removed. Isolate the policy and the owned group in a subprocess.
+    script = """
+import os, signal, subprocess, sys
+from ml4t.diagnostic.visualization._pdf_process import _OwnedProcesses
+
+with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                      start_new_session=True) as child:
+    owner = _OwnedProcesses(child)
+    denied = PermissionError(1, "group signal denied")
+    def deny_signal(event, args):
+        if event == "os.killpg" and args == (child.pid, signal.SIGKILL):
+            raise denied
+    try:
+        sys.addaudithook(deny_signal)
+        try:
+            owner.terminate()
+        except PermissionError as error:
+            assert error is denied
+            notes = " ".join(getattr(error, "__notes__", ()))
+            assert f"pgid={child.pid}" in notes, notes
+            assert f"caller_uid={os.geteuid()}" in notes, notes
+            assert f"pid={child.pid} uid={os.geteuid()}" in notes, notes
+        else:
+            raise AssertionError("denied group signal did not fail cleanup")
+    finally:
+        child.kill()
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
 
 
 def test_pipe_close_evidence_survives_interrupted_terminal_status_notification(tmp_path):
@@ -1954,7 +2054,7 @@ def unavailable_mathjax_default():
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        def log_message(self, *_args):
+        def log_message(self, format, *_args):
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), UnavailableDefault) as server:
@@ -2296,7 +2396,7 @@ def test_renderer_preload_keeps_the_outer_render_budget_for_a_slow_valid_script(
                 }
             )
 
-        def log_message(self, *_args):
+        def log_message(self, format, *_args):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowScript)

@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -42,9 +42,32 @@ class _RendererPipe(Pipe):
     def __init__(self) -> None:
         super().__init__()
         self._pending_bytes = b""
+        self.last_write: tuple[str | None, bool] = (None, False)
+        self.pipe_endpoints = {
+            "worker_read": self._read_from_browser,
+            "worker_write": self._write_to_browser,
+            "browser_read": self._read_to_browser,
+            "browser_write": self._write_from_browser,
+        }
         if sys.platform == "win32":
+            import msvcrt
+
+            self.pipe_endpoints = {
+                key: msvcrt.get_osfhandle(fd) for key, fd in self.pipe_endpoints.items()
+            }
+            print(
+                "PDF launch handles:", json.dumps(self.pipe_endpoints), file=sys.stderr, flush=True
+            )
             # Set only our reader, before Chrome inherits the opposite endpoint.
             os.set_blocking(self._read_from_browser, False)
+
+    def write_json(self, obj: Mapping[str, Any]) -> tuple[float, float]:
+        # The broker serializes writes. Never retain command parameters or figure data.
+        method = obj.get("method")
+        self.last_write = (method, False)
+        timing = super().write_json(obj)
+        self.last_write = (method, True)
+        return timing
 
     def read_jsons(self, *, blocking: bool = True) -> tuple[list[Any], float]:
         if sys.platform != "win32":
@@ -236,6 +259,19 @@ async def _render(request_path: Path, status_path: Path) -> None:
     async def watch_cancellation() -> None:
         while not request_path.with_suffix(".cancel").exists():
             await asyncio.sleep(0.05)
+        # Snapshot before Browser.close replaces the last command.
+        with suppress(Exception):
+            browser = getattr(renderer, "subprocess", None)
+            method, returned = renderer._channel.last_write
+            snapshot = {
+                "worker_pid": os.getpid(),
+                "browser_pid": getattr(browser, "pid", None),
+                "browser_running": browser is not None and browser.poll() is None,
+                "method": method,
+                "write_returned": returned,
+                "pipe_endpoints": renderer._channel.pipe_endpoints,
+            }
+            print("PDF cancellation:", json.dumps(snapshot), file=sys.stderr, flush=True)
         rendering.cancel()
 
     cancellation = asyncio.create_task(watch_cancellation())
