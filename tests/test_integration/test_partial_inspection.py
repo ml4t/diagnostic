@@ -29,11 +29,11 @@ def test_absent_requested_signal_keeps_available_weights(tmp_path):
     path = inspect_backtest(
         tmp_path, signals_path=tmp_path / "other.signals.parquet", output_dir=tmp_path / "out"
     )
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "other.signals.parquet" in text
     assert "Signals" in text
     assert "weights" in text
-    assert not json.loads(path.with_suffix(".json").read_text())["dates"]
+    assert not json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["dates"]
 
 
 def test_missing_explicit_predictions_preserve_retained_rows(tmp_path):
@@ -44,8 +44,9 @@ def test_missing_explicit_predictions_preserve_retained_rows(tmp_path):
     path = inspect_backtest(
         tmp_path, predictions_path=tmp_path / "future.parquet", output_dir=tmp_path / "out"
     )
-    assert "future.parquet" in path.read_text()
-    assert "Predictions (40 rows" in path.read_text()
+    text = path.read_text(encoding="utf-8")
+    assert "future.parquet" in text
+    assert "Predictions (40 rows" in text
 
 
 def _ledger():
@@ -91,7 +92,9 @@ def test_invalid_run_does_not_suppress_later_valid_run(tmp_path, monkeypatch, ca
     assert exc.value.code == 1
     message = capsys.readouterr().out
     assert "increasing" in message and "index.html" in message
-    outcomes = [json.loads(f.read_text()) for f in (site / "outcomes").glob("*.json")]
+    outcomes = [
+        json.loads(f.read_text(encoding="utf-8")) for f in (site / "outcomes").glob("*.json")
+    ]
     assert {row["status"] for row in outcomes} == {"failed", "complete"}
     assert len({row["run_id"] for row in outcomes}) == 2
     for row in outcomes:
@@ -104,7 +107,7 @@ def test_invalid_run_does_not_suppress_later_valid_run(tmp_path, monkeypatch, ca
 
 def test_partial_report_explains_what_costs_would_unlock(tmp_path):
     report = inspect_backtest(_ledger().drop("cost"), output_dir=tmp_path, pnl_currency="USD")
-    record = json.loads(report.with_suffix(".json").read_text())
+    record = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
     assert record["status"] == "partial"
     assert "cost" in " ".join(record["notes"])
     assert "cost" not in record
@@ -124,7 +127,7 @@ def test_requested_file_loss_does_not_replace_previous_success(tmp_path, monkeyp
     with pytest.raises(SystemExit):
         main()
     (result,) = (site / "outcomes").glob("*.json")
-    assert json.loads(result.read_text())["status"] == "failed"
+    assert json.loads(result.read_text(encoding="utf-8"))["status"] == "failed"
     assert report.read_bytes() == before
 
 
@@ -163,7 +166,7 @@ def test_corrupt_only_artifact_cannot_replace_the_last_verified_run(tmp_path, mo
     )
     main()
     (outcome,) = (site / "outcomes").glob("*.json")
-    current = json.loads(outcome.read_text())
+    current = json.loads(outcome.read_text(encoding="utf-8"))
     assert current["status"] == "complete"
     report = site / current["report"]
     assert current["run_id"] == report.stem
@@ -172,7 +175,7 @@ def test_corrupt_only_artifact_cannot_replace_the_last_verified_run(tmp_path, mo
     source.write_bytes(source.read_bytes()[:16])
     with pytest.raises(SystemExit):
         main()
-    failed = json.loads(outcome.read_text())
+    failed = json.loads(outcome.read_text(encoding="utf-8"))
     assert failed["status"] == "failed" and failed["run_id"] == report.stem
     assert "Cannot read" in failed["error"]
     assert before == [hashlib.sha256(p.read_bytes()).hexdigest() for p in protected]
@@ -190,7 +193,7 @@ def test_missing_return_path_still_reports_execution_without_valuation(tmp_path)
         }
     ).write_parquet(tmp_path / "fills.parquet")
     page = inspect_backtest(tmp_path, output_dir=tmp_path / "out")
-    record = json.loads(page.with_suffix(".json").read_text())
+    record = json.loads(page.with_suffix(".json").read_text(encoding="utf-8"))
     assert record["status"] == "partial" and record["dates"] == []
     assert any("daily_returns.parquet" in n for n in record["notes"])
-    assert "Recorded fills" in page.read_text()
+    assert "Recorded fills" in page.read_text(encoding="utf-8")
