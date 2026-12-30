@@ -34,7 +34,7 @@ def test_cli_keeps_first_loss_idle_and_gap_without_charging_twice(tmp_path, monk
     output = capsys.readouterr().out
     assert path.as_uri() in output
     assert (site / "index.html").as_uri() in output
-    data = json.loads(path.with_suffix(".json").read_text())
+    data = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     assert data["dates"] == ["2025-01-02", "2025-01-03", "2025-01-07", "2025-01-08"]
     assert data["net"] == [-9, 0, 13, -3]
     assert data["cumulative_pnl"] == [-9, -9, 4, 1]
@@ -43,9 +43,9 @@ def test_cli_keeps_first_loss_idle_and_gap_without_charging_twice(tmp_path, monk
     assert data["gross"] == [-7, 0, 12, -1]
     assert data["idle"] == [False, True, False, False]
     assert "growth" not in data and "cagr" not in data
-    html = path.read_text()
+    html = path.read_text(encoding="utf-8")
     assert "USD" in html and "2025-01-02" in html and "2025-01-08" in html
-    assert "USD 1.00" in (site / "index.html").read_text()
+    assert "USD 1.00" in (site / "index.html").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -75,11 +75,12 @@ def test_no_implicit_currency_or_idle_and_no_percentage_for_net_only(tmp_path):
     with pytest.raises(ValueError, match="return"):
         inspect_backtest(frame, output_dir=tmp_path)
     path = inspect_backtest(frame, pnl_currency="EUR", output_dir=tmp_path, title="<Test>")
-    data = json.loads(path.with_suffix(".json").read_text())
+    data = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     assert data["currency"] == "EUR"
     assert "idle" not in data and "cost" not in data
-    assert "&lt;Test&gt;" in path.read_text()
-    assert "Add gross" in path.read_text()
+    html = path.read_text(encoding="utf-8")
+    assert "&lt;Test&gt;" in html
+    assert "Add gross" in html
 
 
 def test_changed_run_and_units_do_not_collide_in_library(tmp_path):
@@ -91,7 +92,7 @@ def test_changed_run_and_units_do_not_collide_in_library(tmp_path):
     ]:
         paths.add(inspect_backtest(frame, output_dir=tmp_path, pnl_currency=unit))
     assert len(paths) == 3
-    html = (tmp_path / "index.html").read_text()
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert all(path.name in html for path in paths)
 
 
@@ -100,7 +101,12 @@ def test_derive_cost_from_gross_and_require_declared_clock(tmp_path):
     frame = ledger().drop("cost")
     frame.write_parquet(file)
     path = inspect_backtest(file, output_dir=tmp_path, pnl_currency="USD")
-    assert json.loads(path.with_suffix(".json").read_text())["cost"] == [2, 0, -1, 2]
+    assert json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["cost"] == [
+        2,
+        0,
+        -1,
+        2,
+    ]
     with pytest.raises(ValueError, match="date"):
         inspect_backtest(
             frame.with_columns(pl.col("session").alias("date")),
@@ -112,7 +118,7 @@ def test_derive_cost_from_gross_and_require_declared_clock(tmp_path):
 def test_later_observations_cannot_change_earlier_session_results(tmp_path):
     def observed(frame):
         path = inspect_backtest(frame, output_dir=tmp_path, pnl_currency="USD")
-        return json.loads(path.with_suffix(".json").read_text())
+        return json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
 
     first = observed(ledger().head(2))
     complete = observed(ledger())

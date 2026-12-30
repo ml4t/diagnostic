@@ -43,7 +43,7 @@ def test_missing_trades_cannot_turn_futures_fills_into_zero_return(tmp_path):
             "quantity": [2],
         }
     ).write_parquet(tmp_path / "fills.parquet")
-    report = inspect_backtest(tmp_path, output_dir=tmp_path / "out").read_text()
+    report = inspect_backtest(tmp_path, output_dir=tmp_path / "out").read_text(encoding="utf-8")
     assert "Recorded fills" in report and "contract multipliers" in report
     assert 'data-section="executive_summary"' not in report
     assert "<td>ES</td>" in report
@@ -85,8 +85,8 @@ def test_native_capture_survives_missing_files_but_rejects_corruption(tmp_path):
     site = tmp_path / "site"
     result.to_parquet(export)
     live = inspect_backtest(result, output_dir=site)
-    assert ">Holdings</button>" in live.read_text()
-    expected = json.loads(live.with_suffix(".json").read_text())
+    assert ">Holdings</button>" in live.read_text(encoding="utf-8")
+    expected = json.loads(live.with_suffix(".json").read_text(encoding="utf-8"))
     for missing in (
         "trades.parquet",
         "equity.parquet",
@@ -98,7 +98,7 @@ def test_native_capture_survives_missing_files_but_rejects_corruption(tmp_path):
         file.rename(tmp_path / missing)
         try:
             saved = inspect_backtest(export, output_dir=site)
-            record = json.loads(saved.with_suffix(".json").read_text())
+            record = json.loads(saved.with_suffix(".json").read_text(encoding="utf-8"))
             np.testing.assert_allclose(expected["growth"], record["growth"])
             assert record["max_drawdown"] == pytest.approx(expected["max_drawdown"])
         finally:
@@ -117,11 +117,11 @@ def test_course_without_period_file_uses_recorded_account_and_discloses_missing_
         "timestamp", (100 * (1 + pl.col("daily_return")).cum_prod()).alias("equity")
     ).write_parquet(tmp_path / "07_backtest_equity.parquet")
     page = inspect_backtest(tmp_path, output_dir=tmp_path / "reports", periods_per_year=12)
-    record = json.loads(page.with_suffix(".json").read_text())
+    record = json.loads(page.with_suffix(".json").read_text(encoding="utf-8"))
     np.testing.assert_allclose(
         record["growth"], (1 + observations()["daily_return"].to_numpy()[1:]).cumprod() - 1
     )
-    assert "Missing 07_backtest.parquet" in page.read_text()
+    assert "Missing 07_backtest.parquet" in page.read_text(encoding="utf-8")
 
 
 def test_course_net_periods_and_missing_optional_file(tmp_path):
@@ -138,8 +138,8 @@ def test_course_net_periods_and_missing_optional_file(tmp_path):
         predictions_path=tmp_path / "absent.parquet",
         periods_per_year=12,
     )
-    assert "absent.parquet" in page.read_text()
-    record = json.loads(page.with_suffix(".json").read_text())
+    assert "absent.parquet" in page.read_text(encoding="utf-8")
+    record = json.loads(page.with_suffix(".json").read_text(encoding="utf-8"))
     np.testing.assert_allclose(
         record["growth"], (1 + observations()["daily_return"].to_numpy()).cumprod() - 1
     )
